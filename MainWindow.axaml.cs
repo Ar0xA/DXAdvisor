@@ -52,6 +52,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         Title = "DX Advisor "+Updates.Installed;
         SetupCards();
+        RankBy.SelectionChanged += (_,_) => RenderBands();
         OpenOptions.Click += async (_,_) => await Options(false);
         EditWatch.Click += async (_,_) =>
         {
@@ -324,30 +325,6 @@ public partial class MainWindow : Window
         return label;
     }
 
-    void BandRow(StackPanel parent,BandRank rank,bool top)
-    {
-        var row = new Grid { ColumnDefinitions=new("52,54,*,48,51,30"),Height=35 };
-        row.Children.Add(Label(rank.Band,0,true,top ? "#007462" : "#233D4C"));
-        row.Children.Add(Label(rank.Mode ?? "—",1));
-        var track = new Grid { ColumnDefinitions=new("*,34") };
-        Grid.SetColumn(track,2);
-        track.Children.Add(new ProgressBar { Value=rank.Score, Height=7, VerticalAlignment=VerticalAlignment.Center,
-            Background=Brush.Parse("#E5ECEF"),Foreground=Brush.Parse(top ? "#00987C" : "#5592AA") });
-        track.Children.Add(Label(rank.Last == null ? "—" : $"{rank.Score:0}",1,true));
-        track.Children[1].HorizontalAlignment=HorizontalAlignment.Right;
-        row.Children.Add(track);
-        var counts = new[] { rank.Nearby,rank.Beacons,rank.Personal };
-        for (int i=0; i<counts.Length; i++)
-        {
-            var count = Label(counts[i]==0 ? "·" : counts[i].ToString(),i+3);
-            count.HorizontalAlignment=HorizontalAlignment.Right;
-            row.Children.Add(count);
-        }
-        ToolTip.SetTip(row,rank.Last == null ? "No recent evidence" :
-            $"{rank.Evidence} · {rank.Last:HH:mm} UTC\nFarthest known path {saved.Options.Unit.Format(rank.Far)}");
-        parent.Children.Add(row);
-    }
-
     static string Details(PathReport report,bool notification=false)
     {
         var p = report.Spot;
@@ -392,23 +369,12 @@ public partial class MainWindow : Window
         StationLabel.Text = s.Demo ? "SAMPLE DATA" : "YOUR STATION";
         Station.Text = s.Call == "" ? s.Grid : $"{s.Call}  ·  {s.Grid}";
         ToolTip.SetTip(Station,Station.Text);
-        var first = data.Ranking.FirstOrDefault();
         var health = data.Sources.Select(f => f.HealthAt(data.Now)).OrderByDescending(h => h.Warning).ToList();
-        var areaFeeds = health.Where(f => f.Name is "PSK grid" or "PSK live" or "WSPR").ToArray();
-        bool regional = areaFeeds.Any(f => f.Usable);
-        Lead.Text = areaFeeds.Length == 0 ? "REGIONAL FEEDS OFF" :
-            !regional && areaFeeds.All(f => f.Warning) ? "REGIONAL FEEDS UNAVAILABLE" :
-            !regional ? "NO RECENT AREA REPORTS" : first?.Nearby > 0 ? "BEST BAND NOW" :
-            first?.Mode == "WSPR" ? "BEACON ACTIVITY" : "LIMITED REPORTS";
-        Best.Text = first?.Last == null ? "Waiting for activity" : $"{first.Band}   /   {first.Mode}";
-        Reason.Text = first?.Last == null ? "No qualifying paths in the last 30 minutes." :
-            $"{first.Nearby} area calls   ·   {first.Beacons} WSPR   ·   {first.Personal} personal   ·   latest {first.Last:HH:mm} UTC";
+        SetBandActivity(data,s,health);
         Weather.Text = data.Kp is double k ? $"Kp {k:0.0}  ·  {(k >= 5 ? "Disturbed" : "Below storm level")}" : "Kp unavailable";
         var kpSource = data.Sources.FirstOrDefault(f => f.CurrentKp(data.Now) != null);
         ToolTip.SetTip(Weather,kpSource == null ? "See Sources & scoring for Kp status" :
             $"{kpSource.Name} · {kpSource.Observed ?? kpSource.Checked:dd MMM HH:mm} UTC\n{kpSource.Detail}".Trim());
-        Ranking.Children.Clear();
-        foreach (var band in data.Ranking) BandRow(Ranking,band,band == first && band.Last != null);
         AlertTitle.Text = $"Spot alerts   {data.Alerts.Count()}";
         Reports(Alerts,data.Alerts,"No recent matching spots. Change alert rules in Options.",true);
         Reports(Heard,data.Heard,"Waiting for local WSJT-X or PSK Reporter decodes.");
@@ -417,7 +383,7 @@ public partial class MainWindow : Window
         Method.Text = """
             Scores compare recent evidence across your selected bands. They are relative indicators, not predicted contact percentages. The primary area is your four-character Maidenhead square. A nearby transmitter or receiver must be within 180 km of your grid center. Distances use locator centers.
 
-            Each row ranks one band and mode. Each remote call contributes its strongest observation per group in that row. Regional WSPR counts apply to the whole band. Hover over a row for its sources and latest report. Weight halves every 12 minutes. Paths of 1,500 km or more (300 km on VHF/UHF) add 25%. Regional mode activity can earn 72 points, WSPR 20 and personal reports 8. Kp ≥ 5 reduces HF scores by 10%. WSPR alone shows beacon propagation. CW and voice need reports in those modes.
+            Overall scores combine modes, counting each remote call once per group per band. Mode cells count distinct regional and personal calls. Colours compare each mode with its own busiest band. Hover over a cell for sources and the latest report. Rank by a mode to sort by its call count, or by DX distance for the farthest known path. Weight halves every 12 minutes. Paths of 1,500 km or more (300 km on VHF/UHF) add 25%. Regional mode activity can earn 72 points, WSPR 20 and personal reports 8. Kp ≥ 5 reduces HF scores by 10%. WSPR alone shows beacon propagation. CW and voice need reports in those modes.
 
             PSK Reporter by Philip Gladstone provides snapshot data. DX Advisor sends at most one history query every five minutes, shared by your grid and station. When live reception is unavailable, exact calls share one additional turn in the rotation. Tom Fanning M0LTE provides the live PSK Reporter stream. WSPR reports from PSK Reporter count even when WSPR.live is offline. Reverse Beacon Network via Carrier Wave checks your call on HF and 6m every three minutes. Planetary Kp uses NOAA SWPC, with a one-minute estimate and W5MMW snapshot as backups. WSJT-X contributes local decodes. Report coverage depends on participating stations.
 

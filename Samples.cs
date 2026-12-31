@@ -94,10 +94,26 @@ static class Checks
         var mixedModes = new Feed("PSK live",now,[..Activity(7.074,"FT8",12),..Activity(7.0475,"FT4",9),
             ..Activity(14.074,"FT8",6),..Activity(7.074,"FT8",4)]);
         var ranked = Radio.Analyze(modes,[mixedModes],now).Ranking.ToArray();
-        Check(ranked.Take(3).Select(r => (r.Band,r.Mode,r.Nearby)).SequenceEqual(
-            [("40m","FT8",12),("40m","FT4",9),("20m","FT8",6)]) &&
-            ranked[1].Evidence.Contains("7.0475 MHz") && ranked[1].Evidence.Contains("PSK Reporter: 9"),
-            "40m FT8 and FT4 independently outrank 20m FT8 and expose their supporting reports");
+        var forty = ranked.First();
+        Check(ranked.Length==modes.Bands.Length && forty.Band=="40m" && forty.Nearby==12 &&
+            forty.Calls("FT8")==12 && forty.Calls("FT4")==9 && ranked[1].Calls("FT8")==6 &&
+            forty.Modes["FT4"].Evidence.Contains("7.0475 MHz") && forty.Modes["FT4"].Evidence.Contains("PSK Reporter: 9"),
+            "one row per band with distinct calls per mode and independent report details");
+        var singleMode = Radio.Analyze(modes with { Modes=["FT8"] },[mixedModes],now).Ranking.First();
+        Check(singleMode.Score==forty.Score && singleMode.Calls("FT4")==0,
+            "same calls on two modes do not inflate the overall score");
+        var extra = new Feed("PSK live",now,[..Activity(14.0475,"FT4",10),
+            new(now,14.074,"FT8","JA1DX","PA1RX","PM95","JO22AA")]);
+        var alternatives = Radio.Analyze(modes,[mixedModes,extra],now).Ranking;
+        Check(BandRank.Sort(alternatives,"FT4").First().Band=="20m" &&
+            BandRank.Sort(alternatives,"FT8").First().Band=="40m" &&
+            BandRank.Sort(alternatives,BandRank.Distance).First().Band=="20m" &&
+            BandRank.Sort(alternatives,BandRank.Overall).First().Band=="40m",
+            "mode, overall and DX distance sorts can select different leaders");
+        Check(forty.Modes["FT4"].Level(10)==ActivityLevel.Strong &&
+            forty.Modes["FT8"].Level(30)==ActivityLevel.Moderate &&
+            new ModeActivity(1,0,now,"").Level(1)==ActivityLevel.Limited,
+            "mode colours compare within each column and require sufficient evidence");
         var vhfModes = modes with { Bands=["2m","70cm"] };
         var vhfReports = new Feed("PSK live",now,[..Activity(144.174,"FT8",2),..Activity(432.174,"FT8",1),
             new(now.AddMinutes(-31),144.170,"FT4","G1OLD","PA1RX","IO81","JO22AA"),
@@ -105,16 +121,16 @@ static class Checks
         var guessed = new Feed("DX Cluster",now,[new(now,144.170,"","G1DX","PA1RX","IO81","JO22AA",Source:"DX Cluster")]);
         var listingOnly = new Feed("POTA",now,[new(now,144.170,"FT4","G1DX","",Source:"POTA",Park:"GB-1000")]);
         var vhfRanks = Radio.Analyze(vhfModes,[vhfReports,guessed,listingOnly,mixedModes],now).Ranking.ToList();
-        Check(vhfRanks.Count==2 && vhfRanks.All(r => r.Mode=="FT8" && r.Last==now.AddMinutes(-1)),
+        Check(vhfRanks.Count==2 && vhfRanks.All(r => r.Modes.Keys.SequenceEqual(["FT8"]) && r.Last==now.AddMinutes(-1)),
             "2m and 70cm exclude FT4 from other bands, stale, global and inferred reports");
         var actual = new Feed("WSJT-X",now,[new(now,144.170,"FT4","G1DX","Local",Source:"WSJT-X")]);
         var actualRanks = Radio.Analyze(vhfModes,[vhfReports,actual],now).Ranking;
-        Check(actualRanks.Single(r => r.Mode=="FT4") is { Band:"2m", Personal:1, Nearby:0 } &&
-            actualRanks.Single(r => r.Band=="70cm").Mode=="FT8", "real local FT4 only appears on its own band");
+        Check(actualRanks.Single(r => r.Band=="2m").Modes["FT4"] is { Personal:1, Calls:1 } &&
+            actualRanks.Single(r => r.Band=="70cm").Calls("FT4")==0,"real local FT4 only appears on its own band");
         var beacon = new Feed("WSPR",now,Activity(7.0386,"WSPR",3));
-        Check(Radio.Analyze(modes,[beacon,mixedModes],now).Ranking.Where(r => r.Band=="40m")
-            .All(r => r.Beacons==3 && r.Mode!="WSPR") &&
-            Radio.Analyze(modes,[beacon],now).Ranking.First() is { Mode:"WSPR", Nearby:0, Beacons:3 },
+        var beaconOnly = Radio.Analyze(modes,[beacon],now).Ranking.First();
+        Check(Radio.Analyze(modes,[beacon,mixedModes],now).Ranking.Single(r => r.Band=="40m").Beacons==3 &&
+            beaconOnly.Modes.Keys.SequenceEqual(["WSPR"]) && beaconOnly.Nearby==0 && beaconOnly.Calls("WSPR")==3,
             "WSPR supplies band context without inventing another mode");
         var gridRules = new PopupRules(Scope:ReceiverScope.MyGrid);
         var nearby = new PopupRules(Scope:ReceiverScope.Nearby,RadiusKm:30);

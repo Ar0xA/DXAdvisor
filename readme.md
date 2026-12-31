@@ -15,7 +15,11 @@ DX Advisor checks GitHub for newer releases (including betas) at startup and onc
 
 ## Reading the dashboard
 
-Each active band and mode is ranked separately. For example, 40m FT8 and 40m FT4 can both appear above 20m FT8. Hover over a row for report counts by source, the most recent station pair and frequency. Modes inferred only from a matching POTA frequency are excluded from ranking. Area activity contributes up to 72 points, WSPR paths up to 20, and personal reports up to 8. Area and personal calls count once per group, band and mode. Regional WSPR counts support every active mode on that band, or appear as a beacon-only row if there is no other activity. Newer observations carry more weight. A score measures relative evidence for propagation, not a probability of completing a contact.
+**Band activity** shows one row per selected band. **Rank by** changes the order and the banner immediately: choose **Overall** (default), a mode for its unique call count, **WSPR** for beacon activity or **DX distance** for the farthest known path. Sorting does not change monitoring or alerts. The overall score is not a probability of making a contact.
+
+Each mode column counts distinct calls from regional and personal reports. Hover over a cell for sources, frequency and the latest station pair. Colours compare only within that mode: green requires at least five calls and 70% of the busiest band’s count, yellow requires two and 35%, orange means limited activity, and a dash means no evidence. WSPR remains available as propagation context even when excluded from notifications.
+
+The overall score counts each remote call once per group across modes, using its strongest observation. Area activity contributes up to 72 points, regional WSPR up to 20, and personal reports up to 8. More recent and longer paths carry more weight. Hover over a band for group counts, latest time and farthest path. Modes inferred only from a matching POTA frequency are excluded from ranking.
 
 **Spot alerts** shows the reporting receiver and grid when available. Distance alerts compare the reported path with your band limit. A distant 2m or 70cm spot describes a recent path. One report cannot predict the next opening.
 

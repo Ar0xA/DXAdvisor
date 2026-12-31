@@ -1,0 +1,127 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace DXAdvisor;
+
+public partial class MainWindow
+{
+    BandRank[] bandRanks = [];
+    string[] modeColumns = [];
+    string emptyBandLabel = "";
+
+    void SetBandActivity(Scan data,Selection station,List<Health> health)
+    {
+        bandRanks = data.Ranking.ToArray();
+        var area = health.Where(f => f.Name is "PSK grid" or "PSK live" or "WSPR").ToArray();
+        emptyBandLabel = area.Length == 0 ? "REGIONAL FEEDS OFF" : area.All(f => f.Warning) ?
+            "REGIONAL FEEDS UNAVAILABLE" : "NO RECENT AREA REPORTS";
+        // WSPR informs the score even when not selected for alerts.
+        var columns = station.Modes.Append("WSPR").Distinct().ToArray();
+        if (!modeColumns.SequenceEqual(columns))
+        {
+            var previous = RankBy.SelectedItem as string;
+            modeColumns = columns;
+            string[] choices = [BandRank.Overall,..columns,BandRank.Distance];
+            RankBy.ItemsSource = choices;
+            RankBy.SelectedItem = choices.Contains(previous) ? previous : BandRank.Overall;
+        }
+        RenderBands();
+    }
+
+    void RenderBands()
+    {
+        if (RankBy.SelectedItem is not string by) return;
+        var ranks = BandRank.Sort(bandRanks,by);
+        var first = ranks.FirstOrDefault();
+        var overall = by == BandRank.Overall;
+        var distance = by == BandRank.Distance;
+        var active = first != null && first.RankValue(by) > 0;
+        Lead.Text = !overall ? distance ? "LONGEST DX PATH" : $"MOST ACTIVE · {by}" :
+            !active ? emptyBandLabel : first!.Nearby > 0 ? "BEST BAND NOW" :
+            first.Beacons > 0 ? "BEACON ACTIVITY" : "LIMITED REPORTS";
+        ModeSummary.IsVisible = active;
+        if (active && first != null)
+        {
+            var summary = overall ? first.Score switch { >=60 => "Strong activity", >=30 => "Moderate activity", _ => "Limited activity" } :
+                distance ? saved.Options.Unit.Format(first.Far) : $"{first.Calls(by)} {by} {(first.Calls(by) == 1 ? "call" : "calls")}";
+            Best.Text = $"{first.Band}  ·  {summary}";
+            ModeSummary.Text = string.Join("   ·   ",modeColumns.Where(m => first.Calls(m)>0).Select(m => $"{m}: {first.Calls(m)}"));
+            ToolTip.SetTip(ModeSummary,ModeSummary.Text);
+            var last = overall || distance ? first.Last : first.Modes[by].Last;
+            Reason.Text = overall || distance
+                ? $"{first.Nearby} area calls   ·   {first.Personal} personal   ·   latest {last:HH:mm} UTC"
+                : $"{first.Modes[by].Personal} personal   ·   latest {by} report {last:HH:mm} UTC";
+        }
+        else
+        {
+            Best.Text = overall ? "Waiting for activity" : distance ? "No known paths" : $"No {by} activity";
+            Reason.Text = "No qualifying paths in the last 30 minutes.";
+        }
+
+        var peaks = modeColumns.ToDictionary(m => m,m => ranks.Select(r => r.Calls(m)).DefaultIfEmpty().Max());
+        var columnWidths = modeColumns.Select(m => m.Length > 4 ? 62 : 48).ToArray();
+        BandTable.MinWidth = 48+85+columnWidths.Sum()+14;
+        var widths = "48,*,"+string.Join(",",columnWidths);
+        BandHeaders.Children.Clear();
+        BandHeaders.ColumnDefinitions = new(widths);
+        BandHeaders.ColumnDefinitions[1].MinWidth = 85;
+        BandHeaders.Children.Add(Label("Band",0,true));
+        BandHeaders.Children.Add(Label(distance ? "Farthest" : "Overall",1,true));
+        for (int i=0;i<modeColumns.Length;i++)
+        {
+            var mode = modeColumns[i];
+            var header = Label(mode,i+2,true,mode == by ? "#007462" : "#536877");
+            header.HorizontalAlignment = HorizontalAlignment.Center;
+            ToolTip.SetTip(header,$"{mode} · unique calls across area and personal reports");
+            BandHeaders.Children.Add(header);
+        }
+        Ranking.Children.Clear();
+        foreach (var rank in ranks)
+        {
+            bool top = active && rank == first;
+            var row = new Grid { ColumnDefinitions=new(widths), Height=35, Background=Brushes.Transparent };
+            row.ColumnDefinitions[1].MinWidth = 85;
+            row.Children.Add(Label(rank.Band,0,true,top ? "#007462" : "#233D4C"));
+            if (distance)
+                row.Children.Add(Label(rank.Far == null ? "—" : saved.Options.Unit.Format(rank.Far),1,top));
+            else
+            {
+                var track = new Grid { ColumnDefinitions=new("*,30"), Margin=new Thickness(0,0,6,0) };
+                Grid.SetColumn(track,1);
+                track.Children.Add(new ProgressBar { Value=rank.Score, MinWidth=0, Height=7, VerticalAlignment=VerticalAlignment.Center,
+                    Background=Brush.Parse("#E5ECEF"),Foreground=Brush.Parse(top && overall ? "#00987C" : "#5592AA") });
+                var score = Label(rank.Last == null ? "—" : $"{rank.Score:0}",1,true);
+                score.HorizontalAlignment=HorizontalAlignment.Right;
+                track.Children.Add(score);
+                row.Children.Add(track);
+            }
+            var path = rank.Far == null ? "Distance unknown" : "Farthest path: "+saved.Options.Unit.Format(rank.Far);
+            ToolTip.SetTip(row,rank.Last == null ? "No recent evidence" :
+                $"{rank.Band} · Overall {rank.Score:0.0} · Latest {rank.Last:HH:mm} UTC\n{rank.Nearby} area calls · {rank.Beacons} WSPR · {rank.Personal} personal\n{path}");
+            for (int i=0;i<modeColumns.Length;i++)
+            {
+                var mode = modeColumns[i];
+                var activity = rank.Modes.GetValueOrDefault(mode);
+                var level = activity?.Level(peaks[mode]) ?? ActivityLevel.None;
+                var (background,foreground) = level switch
+                {
+                    ActivityLevel.Strong => ("#C6F1E0","#00594F"),
+                    ActivityLevel.Moderate => ("#FFF1BD","#725100"),
+                    ActivityLevel.Limited => ("#FFE5D2","#8D390B"),
+                    _ => ("#F3F6F8","#637680")
+                };
+                var number = Label(activity?.Calls.ToString() ?? "—",0,mode == by || level == ActivityLevel.Strong,foreground);
+                number.HorizontalAlignment=HorizontalAlignment.Center;
+                var cell = new Border { Background=Brush.Parse(background),CornerRadius=new CornerRadius(5),
+                    Margin=new Thickness(2,4), Child=number };
+                Grid.SetColumn(cell,i+2);
+                ToolTip.SetTip(cell,activity == null ? $"No recent {mode} reports on {rank.Band}" :
+                    $"{level} · {activity.Calls} unique calls ({activity.Personal} personal) · peak {peaks[mode]}\n{activity.Evidence}");
+                row.Children.Add(cell);
+            }
+            Ranking.Children.Add(row);
+        }
+    }
+}

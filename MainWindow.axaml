@@ -67,7 +67,8 @@
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="20">
           <StackPanel Spacing="2">
             <TextBlock Name="Lead" Text="BEST BAND NOW" Foreground="#11695B" FontSize="11" FontWeight="Bold" LetterSpacing="1.4"/>
-            <TextBlock Name="Best" FontSize="29" FontWeight="Bold" Foreground="#08493F"/>
+            <TextBlock Name="Best" FontSize="23" FontWeight="Bold" Foreground="#08493F" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Name="ModeSummary" FontWeight="SemiBold" Foreground="#11695B" TextTrimming="CharacterEllipsis"/>
             <TextBlock Name="Reason" Foreground="#215D53" TextWrapping="Wrap"/>
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
@@ -105,23 +106,24 @@
           </ControlTemplate></GridSplitter.Template>
         </GridSplitter>
         <Border Name="BandsPanel" Classes="card" Grid.RowSpan="3">
-          <Grid RowDefinitions="Auto,Auto,*,Auto">
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="Band activity" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
-              <Grid Grid.Column="1"><Border Name="BandGrip" Background="Transparent" Padding="6,3" Cursor="SizeAll" ToolTip.Tip="Drag onto another card to swap positions">
-                  <TextBlock Text="⠿" Foreground="#496171" FontSize="20" VerticalAlignment="Center"/>
-                </Border></Grid>
+          <Grid RowDefinitions="Auto,*,Auto">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+              <TextBlock Text="Band activity" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="1" Text="Rank by" Classes="label" VerticalAlignment="Center"/>
+              <ComboBox Grid.Column="2" Name="RankBy" Width="122" FontSize="12" Padding="8,5"/>
+              <Border Grid.Column="3" Name="BandGrip" Background="Transparent" Padding="5,3" Cursor="SizeAll" ToolTip.Tip="Drag onto another card to swap positions">
+                <TextBlock Text="⠿" Foreground="#496171" FontSize="20" VerticalAlignment="Center"/>
+              </Border>
             </Grid>
-            <Grid Grid.Row="1" ColumnDefinitions="52,54,*,48,51,30" Margin="0,12,22,5">
-              <TextBlock Classes="label" Text="Band"/>
-              <TextBlock Classes="label" Grid.Column="1" Text="Mode"/>
-              <TextBlock Classes="label" Grid.Column="2" Text="Rank score"/>
-              <TextBlock Classes="label" Grid.Column="3" Text="Area" HorizontalAlignment="Right"/>
-              <TextBlock Classes="label" Grid.Column="4" Text="WSPR" HorizontalAlignment="Right"/>
-              <TextBlock Classes="label" Grid.Column="5" Text="Me" HorizontalAlignment="Right"/>
-            </Grid>
-            <ScrollViewer Grid.Row="2"><StackPanel Name="Ranking" Margin="0,0,22,0"/></ScrollViewer>
-            <TextBlock Grid.Row="3" Text="Unique calls per mode  ·  WSPR per band" Classes="label" Margin="0,9,0,0"/>
+            <ScrollViewer Name="BandViewport" Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,8,0,0">
+              <Grid Name="BandTable" Width="{Binding #BandViewport.Bounds.Width}" RowDefinitions="Auto,*" Margin="0,0,0,10">
+                <Grid Name="BandHeaders" Margin="0,0,14,4"/>
+                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Name="Ranking" Margin="0,0,14,0"/>
+                </ScrollViewer>
+              </Grid>
+            </ScrollViewer>
+            <TextBlock Grid.Row="2" Text="Unique calls  ·  Colours compare each mode across bands" Classes="label" FontSize="11" TextWrapping="Wrap"/>
           </Grid>
         </Border>
         <Border Grid.Column="2" Name="AlertsPanel" Classes="card">
