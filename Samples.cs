@@ -352,6 +352,7 @@ static class Checks
         StabilityChecks.Run(Check);
         CheckDns(now,Check);
         CheckRecovery(s,now,Check);
+        CheckRetention(s,now,Check);
         CheckSources(s,psk,now,Check);
         CheckPacing(s,now,Check);
         var off = new Sources(false,false,false,false,false,false,false,false,false);
@@ -409,6 +410,26 @@ static class Checks
             !DnsFallback.LookupFailed(Failure(System.Net.Sockets.SocketError.ConnectionRefused)) &&
             !DnsFallback.LookupFailed(new HttpRequestException(HttpRequestError.SecureConnectionError)),
             "only name resolution errors qualify for DNS fallback");
+    }
+
+    static void CheckRetention(Selection station,DateTimeOffset now,Action<bool,string> check)
+    {
+        var clock = new ManualTime(now);
+        var fake = new ResponseQueue();
+        var input = new Feeds(fake,clock);
+        var prefs = new Preferences { Sources=new(true,true,false,false,false,false,false,false,false) };
+        var s = station with { Call="", Watch=["K1ABC"] };
+        List<Feed> Read(bool healthy) => input.Read(s,null,prefs,healthy).GetAwaiter().GetResult();
+        void Reply(string body) => fake.Responses.Enqueue(()=>new(System.Net.HttpStatusCode.OK){Content=new StringContent(body)});
+        Reply("<receptionReports/>");
+        Read(false);
+        clock.Now=now.AddMinutes(5);
+        Reply($"<receptionReports><receptionReport flowStartSeconds='{clock.Now.ToUnixTimeSeconds()}' senderCallsign='K1ABC' receiverCallsign='PA1RX' receiverLocator='JO22' frequency='7047500' mode='FT4'/></receptionReports>");
+        check(Read(false).Sum(f=>f.Spots.Count)==1 && Read(true).Sum(f=>f.Spots.Count)==1 && fake.Requests.Count==2,
+            "MQTT recovery retains recent target history without extra polling");
+        clock.Now=now.AddMinutes(36);
+        Reply("<receptionReports/>");
+        check(Read(true).Sum(f=>f.Spots.Count)==0,"retained PSK target data expires normally");
     }
 
     static void CheckRecovery(Selection station,DateTimeOffset now,Action<bool,string> check)

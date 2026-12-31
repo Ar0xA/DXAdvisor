@@ -36,8 +36,8 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             var enabled = preferences.Sources;
             usePublicDns = enabled.PublicDns;
             var jobs = new List<Task<Feed>>();
-            var fallback = enabled.Live && liveHealthy ? Array.Empty<string>() : targets ?? preferences.Targets(s,[]);
-            var snapshots = enabled.Psk ? ReadPsk(s,fallback) : Task.FromResult(Array.Empty<Feed>());
+            var snapshots = enabled.Psk ? ReadPsk(s,targets ?? preferences.Targets(s,[]),enabled.Live && liveHealthy)
+                : Task.FromResult(Array.Empty<Feed>());
             if (enabled.Wspr)
             {
                 var bands = string.Join(",",s.Bands.Select(b => b switch
@@ -86,7 +86,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
 
     // The limit applies to the whole PSK service. Read() holds the scan gate while
     // this rotation picks one due URL. Pending lookups never sleep on the UI scan.
-    async Task<Feed[]> ReadPsk(Selection s,string[] targets)
+    async Task<Feed[]> ReadPsk(Selection s,string[] targets,bool liveHealthy)
     {
         const int interval = 5;
         var grid = s.Grid[..4];
@@ -98,7 +98,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             requests.Add(("PSK station",PskUrl("callsign="+Uri.EscapeDataString(s.Call))));
         // One shared fallback turn prevents a large watchlist from starving grid and station history.
         var targetUrls = targets.Select(call => PskUrl("senderCallsign="+Uri.EscapeDataString(call))).ToArray();
-        var targetUrl = targetUrls.FirstOrDefault(url => cache.GetValueOrDefault(url)?.RetryKind != null)
+        var targetUrl = liveHealthy ? null : targetUrls.FirstOrDefault(url => cache.GetValueOrDefault(url)?.RetryKind != null)
             ?? targetUrls.MinBy(url => cache.GetValueOrDefault(url)?.NextCheck ?? default);
         if (targetUrl != null) requests.Add(("PSK targets",targetUrl));
 
@@ -163,10 +163,17 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             var slot = projected[targetUrl];
             if (last != null && slot.Status != "Rate limited" && slot.RetryKind == null)
                 projected[targetUrl] = last with { NextCheck=slot.NextCheck,
-                    Spots=history.SelectMany(f => f.Spots).Where(p => p.Recent(now)).ToList(),
                     Detail=$"Fallback rotation: {targets.Length} exact calls. "+last.Detail };
         }
-        return requests.Select(r => projected[r.Url]).ToArray();
+        var result = requests.Select(r => projected[r.Url]).ToList();
+        // A working stream stops polling, not the lifetime of data already received.
+        var cachedTargets = targetUrls.Select(url => cache.GetValueOrDefault(url)).OfType<Feed>().ToArray();
+        var recent = cachedTargets.SelectMany(f => f.Spots).Where(p => p.Recent(now)).ToList();
+        if (targetUrl != null) result[^1] = result[^1] with { Spots=recent };
+        else if (recent.Count > 0)
+            result.Add(new Feed("PSK targets",cachedTargets.Max(f => f.Checked),recent)
+                { Detail="Retained history; target polling paused while live is healthy." });
+        return result.ToArray();
     }
 
     static FileStream OpenStamp(string path)
