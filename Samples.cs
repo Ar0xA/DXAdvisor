@@ -705,11 +705,15 @@ static class Checks
         kpClock.Now=kpClock.Now.AddMinutes(10);
         kpHttp.Responses.Enqueue(()=>Reply("""[{"time_tag":"2026-12-31T15:00:00","Kp":0}]"""));
         check(ReadWeather() is { Name:"NOAA",Kp:0 } && kpHttp.Requests.Count==6,"primary Kp automatically recovers, including quiet zero");
+        kpClock.Now=kpClock.Now.AddMinutes(10);
+        kpHttp.Responses.Enqueue(()=>throw new HttpRequestException(HttpRequestError.NameResolutionError));
+        kpHttp.Responses.Enqueue(()=>Reply("""{"observed_utc":"2026-12-31T13:00:00Z","current":{"kindex":{"value":7}}}"""));
+        check(ReadWeather() is { Name:"NOAA",Kp:0 },"older mirror snapshot does not displace a newer cached Kp reading");
         kpClock.Now=kpClock.Now.AddHours(7);
         kpHttp.Responses.Enqueue(()=>Reply("[]"));
         kpHttp.Responses.Enqueue(()=>Reply("not JSON"));
         kpHttp.Responses.Enqueue(()=>Reply("""{"observed_utc":"2026-12-31T16:00:00Z","current":{"kindex":{"value":4.33}}}"""));
-        check(ReadWeather().CurrentKp(kpClock.Now)==null && kpHttp.Requests.Count==9,"expired backups never affect Kp scoring");
+        check(ReadWeather().CurrentKp(kpClock.Now)==null && kpHttp.Requests.Count==11,"expired backups never affect Kp scoring");
 
         var wspr=prefs with { Sources=new(false,false,true,false,false,false,false,false,false) };
         fake.Responses.Enqueue(()=>Reply("""{"data":[]}"""));

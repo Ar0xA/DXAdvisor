@@ -524,7 +524,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
 
         var now = time.GetUtcNow();
         var selected = attempts.Where(f => f.CurrentKp(now) != null)
-            .OrderByDescending(f => f.Status == "OK").ThenByDescending(f => f.Observed).FirstOrDefault() ?? primary;
+            .OrderByDescending(f => f.Observed).ThenByDescending(f => f.Status == "OK").FirstOrDefault() ?? primary;
         var issues = attempts.Where(f => f != selected).Select(f => $"{f.Name}: {f.HealthAt(now).State}");
         var note = selected.Name == "W5MMW" ? "NOAA via W5MMW (snapshot time). " : "";
         var retry = attempts.Where(f => f.RetryKind != null).MinBy(f => f.NextCheck);
