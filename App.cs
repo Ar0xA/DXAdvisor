@@ -14,7 +14,20 @@ sealed class App : Application
             Checks.Run();
             return;
         }
-        AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        // A single writer per user profile protects settings, card layout and window position.
+        var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DXAdvisor");
+        FileStream lease;
+        try
+        {
+            Directory.CreateDirectory(profile);
+            lease = new FileStream(Path.Combine(profile,"instance.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine("DX Advisor is already running or cannot lock its settings: "+ex.Message);
+            return;
+        }
+        using (lease) AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
     }
 
     public override void Initialize()
