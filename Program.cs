@@ -221,7 +221,8 @@ static class Radio
             .DistinctBy(p => (p.AlertCall,p.Band,p.Spot.Mode))
             .OrderByDescending(p => p.Rare).ThenByDescending(p => p.Watch).ThenByDescending(p => p.Expedition).ToArray();
         var alerts = candidates
-            .Where(p => (!p.Expedition && p.Park == null && !p.PossibleEvent) || rules.AllowsReceiver(p,s.Grid) ||
+            .Where(p => p.Watch || p.Rare || p.SpecialEvent || p.Dx || p.VhfDistance ||
+                rules.AllowsReceiver(p,s.Grid) ||
                 (p.Expedition && interests.Options.AlwaysShowExpeditionSpots) ||
                 (p.Park != null && interests.Options.AlwaysShowPotaSpots))
             .OrderByDescending(p => rules.AllowsReceiver(p,s.Grid))

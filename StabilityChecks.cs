@@ -19,6 +19,12 @@ static class StabilityChecks
         check(parkScan.Notifications.Single().Spot==listing &&
             Radio.Analyze(watched,[new("test",now,[old,fresh])],now).Notifications.Single().Spot==fresh,
             "older DX and receiver reports cannot suppress fresh watch and POTA popups");
+        var localOnly = new Preferences { Popups=new(Scope:ReceiverScope.MyGrid) };
+        var outside = spot with { RxGrid="FN31",Park="US-1234" };
+        var overlap = Radio.Analyze(watched,[new("test",now,[outside])],now,localOnly);
+        check(overlap.Alerts.Single().Watch && overlap.Notifications.Length==0 &&
+            !Radio.Analyze(station,[new("test",now,[outside])],now,localOnly).Alerts.Any(),
+            "an additional park label does not hide watched calls or bypass popup receiver limits");
         // Next check
     }
 }
