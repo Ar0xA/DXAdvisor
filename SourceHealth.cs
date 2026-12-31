@@ -7,6 +7,7 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
     public string? RetryKind { get; init; }
     public int ServerFailures { get; init; }
     public string Detail { get; init; } = "";
+    public bool Incomplete { get; init; }
     public int Skipped { get; init; }
 
     public static bool Recent(DateTimeOffset time, DateTimeOffset now) =>
@@ -68,7 +69,7 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
         if (warning && !usable && success != null && latest < now.AddMinutes(-30) && Kp == null) message += "  Cached reports expired.";
         if (state == "Quiet") message += "  Connected, no recent packets.";
         if (state == "Stale" && Schedule == null && Calendar == null && Kp == null) message += "  No reports within 30 min.";
-        if (state == "OK" && (Skipped > 0 || future > 0)) state = "Partial";
+        if (state == "OK" && (Incomplete || Skipped > 0 || future > 0)) state = "Partial";
         if (state == "OK" && NextCheck != null && NextCheck < now.AddMinutes(-2)) state = "Overdue";
         warning |= state is "Stale" or "Quiet" or "Partial" or "Clock error" or "Overdue";
         if (state == "No reports") message = "No spots returned.";

@@ -4,7 +4,7 @@ using System.Text.Json;
 
 sealed class LiveWatch
 {
-    readonly Queue<Spot> history = new();
+    readonly SpotHistory history = new();
     readonly CancellationTokenSource lifetime = new();
     string status = "Connecting", reason = "";
     DateTimeOffset attempt = DateTimeOffset.UtcNow;
@@ -24,10 +24,12 @@ sealed class LiveWatch
         lock (history)
         {
             var now = DateTimeOffset.UtcNow;
-            while (history.TryPeek(out var spot) && spot.Time < now.AddMinutes(-30)) history.Dequeue();
-            return new Feed("PSK live",attempt,history.ToList(),status)
+            var spots = history.Snapshot(now);
+            var detail = $"{reason} {history.Merged:N0} duplicates merged this session.";
+            if (history.Incomplete(now)) detail += $" History incomplete: {history.Dropped:N0} reports evicted this session.";
+            return new Feed("PSK live",attempt,spots,status)
             {
-                LastSuccess = received, Observed = latest, NextCheck = retry, Skipped = malformed, Detail=reason
+                LastSuccess = received, Observed = latest, NextCheck = retry, Skipped = malformed, Detail=detail.Trim(), Incomplete=history.Incomplete(now)
             };
         }
     }
@@ -141,8 +143,7 @@ sealed class LiveWatch
                         {
                             received = DateTimeOffset.UtcNow;
                             if (spot.Time <= received.Value.AddMinutes(1) && (latest == null || spot.Time > latest)) latest=spot.Time;
-                            history.Enqueue(spot);
-                            while (history.Count > 25000) history.Dequeue();
+                            history.Add(spot,received.Value);
                         }
                     }
                     catch (Exception e) when (e is JsonException or KeyNotFoundException or FormatException or InvalidOperationException or ArgumentException or OverflowException)

@@ -30,6 +30,16 @@ static class StabilityChecks
             Radio.NormalizeMode("QPSK31")=="QPSK31" && Radio.NormalizeMode("usb")=="SSB" &&
             LogFile.Parse("261231_011515 14.074 Rx JS8CALL -12 0.1 412 CQ JA1ABC PM95")?.Mode=="JS8",
             "shared mode aliases across live and local reports");
+        var history = new SpotHistory(4);
+        history.Add(txOnly,now);
+        history.Add(rxOnly,now);
+        for (int i=0;i<10;i++) history.Add(spot with { Mode="FT8",Tx="W"+i+"ABC",Time=now.AddMinutes(-i) },now);
+        var retained = history.Snapshot(now);
+        check(retained.Count==4 && history.Merged==1 && history.Dropped==7 && history.Incomplete(now) &&
+            retained.Single(p => p.Mode=="FT4").RxGrid==spot.RxGrid && retained.Any(p => p.Tx=="W0ABC"),
+            "bounded live history merges duplicates and protects quiet modes under load");
+        check(history.Snapshot(now.AddMinutes(31)).Count==0 && !history.Incomplete(now.AddMinutes(31)),
+            "out-of-order live reports expire and history warning clears");
         // Next check
     }
 }
