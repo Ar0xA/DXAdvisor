@@ -104,6 +104,14 @@ static class Radio
         ["6m"] = (50,54), ["5m"] = (54.001,69.9), ["4m"] = (70,71), ["2m"] = (144,148), ["1.25m"] = (219,225),
         ["70cm"] = (420,450), ["23cm"] = (1240,1300)
     };
+    public static string NormalizeMode(string mode) => mode.Trim().ToUpperInvariant() switch
+    {
+        "USB" or "LSB" or "PHONE" => "SSB",
+        "JS8CALL" => "JS8",
+        "BPSK31" => "PSK31",
+        var name => name
+    };
+
     public static readonly string[] Modes = ["FT8","FT4","CW","SSB","FM","RTTY","MSK144","Q65","JT65","JT9","JS8","PSK31","WSPR"];
     public static (double Lat,double Lon)? Position(string grid)
     {

@@ -38,7 +38,7 @@ sealed class LiveWatch
         var row = doc.RootElement;
         string Field(string name) => row.TryGetProperty(name,out var value) ? value.ToString().ToUpperInvariant() : "";
         return new(DateTimeOffset.FromUnixTimeSeconds(row.GetProperty("t").GetInt64()),
-            row.GetProperty("f").GetDouble()/1e6,Field("md"),Field("sc"),Field("rc"),
+            row.GetProperty("f").GetDouble()/1e6,Radio.NormalizeMode(Field("md")),Field("sc"),Field("rc"),
             Field("sl"),Field("rl"),int.TryParse(Field("rp"),out var snr) ? snr : null);
     }
 

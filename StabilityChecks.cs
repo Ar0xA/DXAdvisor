@@ -25,6 +25,11 @@ static class StabilityChecks
         check(overlap.Alerts.Single().Watch && overlap.Notifications.Length==0 &&
             !Radio.Analyze(station,[new("test",now,[outside])],now,localOnly).Alerts.Any(),
             "an additional park label does not hide watched calls or bypass popup receiver limits");
+        var packet = System.Text.Encoding.UTF8.GetBytes("""{"t":1700000000,"f":7078000,"sc":"K1ABC","md":"js8call"}""");
+        check(LiveWatch.Parse(packet).Mode=="JS8" && Radio.NormalizeMode(" bpsk31 ")=="PSK31" &&
+            Radio.NormalizeMode("QPSK31")=="QPSK31" && Radio.NormalizeMode("usb")=="SSB" &&
+            LogFile.Parse("261231_011515 14.074 Rx JS8CALL -12 0.1 412 CQ JA1ABC PM95")?.Mode=="JS8",
+            "shared mode aliases across live and local reports");
         // Next check
     }
 }

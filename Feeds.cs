@@ -339,10 +339,6 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         return expires > next ? expires.Value : next;
     }
 
-    static string Mode(string value) => value.ToUpperInvariant() switch
-    {
-        "USB" or "LSB" or "PHONE" => "SSB", "JS8CALL" => "JS8", var m => m
-    };
     public static Feed ParsePsk(string body)
     {
         var xml = XDocument.Parse(body);
@@ -359,7 +355,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 rejected++;
                 continue;
             }
-            items.Add(new(DateTimeOffset.FromUnixTimeSeconds(ts),hz/1e6,Mode(Field("mode")),
+            items.Add(new(DateTimeOffset.FromUnixTimeSeconds(ts),hz/1e6,Radio.NormalizeMode(Field("mode")),
                 Field("senderCallsign"),Field("receiverCallsign"),Field("senderLocator"),Field("receiverLocator"),
                 int.TryParse(Field("sNR"),out var snr) ? snr : null));
         }
@@ -432,7 +428,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 if (seconds <= 0) continue;
                 expires = received.AddSeconds(seconds);
             }
-            var mode = Mode(Field("mode"));
+            var mode = Radio.NormalizeMode(Field("mode"));
             if (Field("invalid") is "TRUE" or "1" || !Regex.IsMatch(call,@"\A[A-Z0-9/]{3,18}\z") ||
                 ParkLabel(row) is not {} park || mode == "" ||
                 !double.TryParse(Field("frequency"),NumberStyles.Float,CultureInfo.InvariantCulture,out var khz) ||
@@ -469,8 +465,8 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             }
             var note = Field("note");
             if (tx == rx || Regex.IsMatch(note,@"\bQRT\b")) continue;
-            var mode = Mode(Field("mode"));
-            if (mode == "") mode = Mode(Regex.Match(note,@"\b(FT8|FT4|CW|SSB|USB|LSB|PHONE|FM|RTTY|MSK144|Q65|JT65|JT9|JS8|PSK31|WSPR)\b").Value);
+            var mode = Radio.NormalizeMode(Field("mode"));
+            if (mode == "") mode = Radio.NormalizeMode(Regex.Match(note,@"\b(FT8|FT4|CW|SSB|USB|LSB|PHONE|FM|RTTY|MSK144|Q65|JT65|JT9|JS8(?:CALL)?|B?PSK31|WSPR)\b").Value);
             var pota = Regex.IsMatch(note,@"\bPOTA\b");
             var park = Regex.Match(note,@"\b[A-Z]{2}-[0-9]{4,6}\b").Value;
             if (!pota && Regex.IsMatch(note,@"\b(WWFF|SOTA|IOTA)\b")) park = "";
@@ -488,7 +484,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         List<Spot> items = [];
         foreach (var row in doc.RootElement.GetProperty("spots").EnumerateArray())
             items.Add(new(row.GetProperty("timestamp").GetDateTimeOffset(),row.GetProperty("frequency").GetDouble()/1000,
-                Mode(row.GetProperty("mode").ToString()),row.GetProperty("callsign").ToString().ToUpperInvariant(),
+                Radio.NormalizeMode(row.GetProperty("mode").ToString()),row.GetProperty("callsign").ToString().ToUpperInvariant(),
                 row.GetProperty("spotter").ToString().ToUpperInvariant(),Snr:row.GetProperty("snr").GetInt32(),Source:"RBN"));
         return new("",default,items);
     }
@@ -606,6 +602,6 @@ static class LogFile
         if (!Regex.IsMatch(call,@"^[A-Z0-9/]{3,18}$") || !call.Any(char.IsDigit) || !call.Any(char.IsLetter) ||
             call is "RR73" or "73" || Radio.Position(call) != null) return null;
         var grid = cols.Length > index+1 && cols[index+1] != "RR73" && Radio.Position(cols[index+1]) != null ? cols[index+1] : "";
-        return new(time,mhz,cols[3],call,"Local",grid,Snr:snr,Source:"WSJT-X",CqPota:index == 9 && cols[8] == "POTA");
+        return new(time,mhz,Radio.NormalizeMode(cols[3]),call,"Local",grid,Snr:snr,Source:"WSJT-X",CqPota:index == 9 && cols[8] == "POTA");
     }
 }
