@@ -122,8 +122,9 @@ sealed class LiveWatch
                     attempt = DateTimeOffset.UtcNow;
                     reason = "";
                 }
-                delay = 5;
+                var connected = DateTimeOffset.UtcNow;
                 while (client.IsConnected) await Task.Delay(2000,token);
+                if (DateTimeOffset.UtcNow-connected >= TimeSpan.FromMinutes(1)) delay = 5;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
             catch (Exception e)

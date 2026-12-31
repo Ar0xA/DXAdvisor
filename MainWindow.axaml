@@ -1,5 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="DXAdvisor.MainWindow" Title="DX Advisor 0.1b" Width="1010" Height="716"
+        x:Class="DXAdvisor.MainWindow" Title="DX Advisor 0.2b" Width="1010" Height="716"
         MinWidth="830" MinHeight="565" Background="#F0F4F6" Foreground="#162C3A" FontSize="13">
   <Window.Styles>
     <Style Selector="TextBlock.label">
@@ -202,7 +202,7 @@
       <StackPanel Spacing="12" Margin="0,0,24,0">
         <Button Name="Back" Content="Back to bands"/>
         <TextBlock Text="Source status" FontSize="20" FontWeight="Bold"/>
-        <TextBlock Text="Times in UTC. Reports expire after 30 minutes, Kp after 6 hours and the DXpedition calendar after 12 hours. An empty response can simply mean a quiet band." TextWrapping="Wrap" Foreground="#485E69"/>
+        <TextBlock Text="Times in UTC. Reports expire after 30 minutes, Kp after 6 hours and the DXpedition calendar after 36 hours. An empty response can simply mean a quiet band." TextWrapping="Wrap" Foreground="#485E69"/>
         <StackPanel Name="Sources" Spacing="8"/>
         <TextBlock Text="How bands are ranked" FontSize="18" FontWeight="Bold"/>
         <TextBlock Name="Method" TextWrapping="Wrap" LineHeight="21"/>

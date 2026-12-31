@@ -28,7 +28,7 @@ public partial class MainWindow : Window
         Environment.SpecialFolder.LocalApplicationData),"DXAdvisor","station.json");
     static readonly Selection Example = new("JO22","PA0EX",
         ["5m","80m","40m","20m","15m","10m","6m","2m","70cm"],["FT8","FT4","CW"],["4U1UN"],4000,true);
-    readonly Feeds feeds = new();
+    readonly Feeds feeds = new(pskState:Path.ChangeExtension(FileName,"psk-next"));
     LiveWatch? live;
     string[] subscriptions = [];
     int generation;
@@ -400,9 +400,11 @@ public partial class MainWindow : Window
 
             Each remote call contributes its strongest observation per group and band. Weight halves every 12 minutes. Paths of 1,500 km or more (300 km on VHF/UHF) add 25%. Regional mode activity can earn 72 points, WSPR 20 and personal reports 8. Kp ≥ 5 reduces HF scores by 10%. WSPR alone shows beacon propagation. CW and voice need reports in those modes.
 
-            PSK Reporter by Philip Gladstone supplies five-minute snapshots. Tom Fanning M0LTE provides the live PSK Reporter stream. WSPR reports from PSK Reporter count even when WSPR.live is offline. Reverse Beacon Network via Carrier Wave checks your call on HF and 6m every three minutes. NOAA SWPC supplies planetary Kp. WSJT-X contributes local decodes. Report coverage depends on participating stations.
+            PSK Reporter by Philip Gladstone provides snapshot data. DX Advisor sends at most one history query every five minutes, shared across the grid, your call and up to three watchlist targets. Tom Fanning M0LTE provides the live PSK Reporter stream. WSPR reports from PSK Reporter count even when WSPR.live is offline. Reverse Beacon Network via Carrier Wave checks your call on HF and 6m every three minutes. NOAA SWPC supplies planetary Kp. WSJT-X contributes local decodes. Report coverage depends on participating stations.
 
-            HamDXMap supplies scheduled DXpedition calls. Recent spots matching those calls are tagged DXPED. US 1×1 calls are recognized by format. Exact calls are monitored worldwide over live MQTT. The first three exact watched or rare calls also get PSK history. Prefixes match incoming spots.
+            HamDXMap supplies scheduled DXpedition calls. Recent spots matching those calls are tagged DXPED. US 1×1 calls are recognized by format. Exact calls are monitored worldwide over live MQTT. PSK history rotates through the first three exact watched or rare calls after grid and station. With five lookups each is refreshed about every 25 minutes. Prefixes match incoming spots.
+
+            WSPR.live is checked every five minutes for the selected bands. NOAA is checked every ten minutes. The calendar refreshes daily. Retries honor longer service pauses.
 
             Distance alerts use the reported path in km. Options controls minimums by band and pop-up rules. A single 2m or 70cm spot can flag a distant path in either direction. Your distance settings affect alerts only. Coverage depends on reported receiver grids.
             """;

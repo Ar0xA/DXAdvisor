@@ -1,10 +1,10 @@
-# DX Advisor 0.1b
+# DX Advisor 0.2b
 
 DX Advisor is a small C# and Avalonia desktop app for amateur radio operators. Enter your Maidenhead locator and it ranks your chosen bands by recent activity around you. You can compare bands while your radio listens on just one.
 
 ## Get started
 
-Download the [Windows or Linux x64 build](https://github.com/Ar0xA/DXAdvisor/releases/tag/0.1b). Both packages include .NET 8.
+Download the [Windows or Linux x64 build](https://github.com/Ar0xA/DXAdvisor/releases/tag/0.2b). Both packages include .NET 8.
 
 - **Windows** — Extract the ZIP and open `DXAdvisor.exe`.
 - **Linux** — Extract the tarball and run `./DXAdvisor` from the extracted directory. The desktop needs X11 or XWayland and the usual font and X11 libraries.
@@ -36,13 +36,29 @@ Under **Options → Pop-ups**, choose which spots qualify, set quiet hours, and 
 
 ## Sources and privacy
 
-Open **Sources & scoring** or **Check sources** to see last checks, successful responses, observation times, and retry times in UTC. Reports expire after 30 minutes. DX Advisor excludes Kp measurements older than six hours and calendar downloads older than twelve hours. You can switch each source on or off in **Options → Sources**.
+Open **Sources & scoring** or **Check sources** to see last checks, successful responses, observation times, and retry times in UTC. Reports expire after 30 minutes. DX Advisor excludes Kp measurements older than six hours and calendar downloads older than 36 hours. You can switch each source on or off in **Options → Sources**.
 
 - [PSK Reporter](https://pskreporter.info/) by Philip Gladstone supplies recent decodes. Tom Fanning M0LTE provides the [live stream](https://mqtt.pskreporter.info/). The app uses your grid and selected calls for queries and subscriptions.
 - [WSPR.live](https://wspr.live/) provides beacon paths for your grid. PSK Reporter can also supply WSPR reports.
 - The [Reverse Beacon Network](https://www.reversebeacon.net/) via [Carrier Wave](https://carrierwave.app/) supplies a recent sample and reports for your callsign.
 - [NOAA SWPC](https://www.swpc.noaa.gov/products/planetary-k-index) supplies the planetary Kp index. [HamDXMap](https://hamdxmap.com/en/expeditions/calendar) supplies the DXpedition calendar.
 - WSJT-X decodes are read locally. Your preferences, watchlist, and card layout are stored in `DXAdvisor/station.json` under your local application data directory.
+
+## Polling and rate limits
+
+PSK Reporter history uses **one request across the entire app every five minutes**. The first lookup checks your grid. Your station and up to three exact watchlist or Rare calls then take turns with the grid. With all five lookups active, each gets a turn about every 25 minutes. The shared timer survives restarts. The live MQTT connection continues independently.
+
+| Service | Normal interval | Why |
+| --- | --- | --- |
+| [PSK Reporter history](https://pskreporter.info/pskdev) | 5 minutes between requests | Shared across all history lookups per the developer guidance |
+| [PSK Reporter live](https://mqtt.pskreporter.info/) | Continuous | One filtered stream, 60-second keepalive, reconnect delays of 5 to 120 seconds |
+| [WSPR.live](https://wspr.live/) | 5 minutes | One time- and band-limited query for the grid |
+| [RBN via Carrier Wave](https://carrierwave.app/manual/developers/api/) | 1 minute for a sample, 3 minutes for your call | Service-wide pause on throttling |
+| [NOAA Kp](https://www.swpc.noaa.gov/products/planetary-k-index) | 10 minutes | A conservative interval for geomagnetic conditions |
+| [DXpeditions](https://hamdxmap.com/en/expeditions/calendar) | Daily | Matches the calendar’s suggested sync period |
+| Local WSJT-X log | 1 minute | Reads the end of the file locally |
+
+The app checks due work roughly once a minute. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
 
 ## Build from source
 

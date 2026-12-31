@@ -138,6 +138,7 @@ static class Checks
             new DXAdvisor.WatchEntries([],[]).Apply(firstRun).WithExamples().Options.Rare.Length == 0,
             "editable watchlist, rare examples and persistent removal");
         CheckSources(s,psk,now,Check);
+        CheckPacing(s,now,Check);
         var off = new Sources(false,false,false,false,false,false,false);
         Check(new Feeds().Read(scope,"missing",prefs with { Sources=off }).GetAwaiter().GetResult().Count == 0,
             "all HTTP and local sources off");
@@ -152,8 +153,12 @@ static class Checks
     sealed class ResponseQueue : HttpMessageHandler
     {
         public readonly Queue<Func<HttpResponseMessage>> Responses = new();
+        public readonly List<Uri> Requests = [];
+        public string? IfNoneMatch;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage message,CancellationToken cancel)
         {
+            Requests.Add(message.RequestUri!);
+            IfNoneMatch = message.Headers.IfNoneMatch.FirstOrDefault()?.Tag;
             return Task.FromResult(Responses.Dequeue()());
         }
     }
@@ -206,7 +211,7 @@ static class Checks
         var old = new Feed("NOAA",now,[],Kp:7) { Observed=now.AddHours(-7) };
         var forecast = new Feed("NOAA",now,[],Kp:7) { Observed=now.AddHours(1) };
         check(old.HealthAt(now).Warning && Radio.Analyze(s,[old,forecast],now).Kp == null,"stale and future Kp do not affect scoring");
-        var calendar=new Feed("Calendar",now.AddHours(-14),[],Calendar:[new("VP8TEST","Island",
+        var calendar=new Feed("Calendar",now.AddHours(-37),[],Calendar:[new("VP8TEST","Island",
             DateOnly.FromDateTime(now.UtcDateTime.AddDays(-1)),DateOnly.FromDateTime(now.UtcDateTime.AddDays(1)))]);
         check(calendar.HealthAt(now).Warning && Expedition.ActiveCalls([calendar],now).Length==0,"expired calendar is ignored");
         var live=psk with { Name="PSK live", Checked=now.AddMinutes(-4) };
@@ -219,5 +224,102 @@ static class Checks
         fake.Responses.Enqueue(()=>Reply("""{"spots":[]}"""));
         var concurrent = mixed.Read(s,null,prefs with { Sources=prefs.Sources with { Rbn=true } }).GetAwaiter().GetResult();
         check(concurrent.Count==2 && concurrent.Count(f => f.Status=="OK")==1,"one broken source cannot stop another");
+    }
+
+    static void CheckPacing(Selection station, DateTimeOffset now,Action<bool,string> check)
+    {
+        var clock = new ManualTime(now);
+        var fake = new ResponseQueue();
+        var prefs = new Preferences { Sources=new(false,true,false,false,false,false,false) };
+        var s = station with { Call="PA0EX", Watch=["K1ABC","G4ABC","W1RX","VE3DX"] };
+        HttpResponseMessage Reply(string text) => new(System.Net.HttpStatusCode.OK) { Content=new StringContent(text) };
+        HttpResponseMessage Psk() => Reply("<receptionReports/>");
+        List<Feed> Scan(Feeds source, Selection selection, Preferences options) =>
+            source.Read(selection,null,options).GetAwaiter().GetResult();
+
+        var polls=new Feeds(fake,clock);
+        for (int i=0;i<6;i++) fake.Responses.Enqueue(Psk);
+        var start=Scan(polls,s,prefs);
+        check(start.Count==5 && fake.Requests.Count==1 && start.Skip(1).All(f=>f.Status=="Queued" &&
+            !f.HealthAt(now).Warning && f.Checked==default) && start[1].NextCheck==now.AddMinutes(5),
+            "five lookups share one PSK snapshot slot");
+        clock.Now=now.AddMinutes(5).AddTicks(-1);
+        Scan(polls,s with { Grid="FN42", Watch=["4U1UN"] },prefs);
+        check(fake.Requests.Count==1,"changing grid or watch targets cannot bypass cooldown");
+        for (int slot=1;slot<=5;slot++)
+        {
+            clock.Now=now.AddMinutes(slot*5);
+            Task.WhenAll(polls.Read(s,null,prefs),polls.Read(s,null,prefs)).GetAwaiter().GetResult();
+            check(fake.Requests.Count==slot+1,"one snapshot even with concurrent scans at minute "+slot*5);
+        }
+        check(fake.Requests.Take(5).Distinct().Count()==5 && fake.Requests[0]==fake.Requests[5] &&
+            fake.Requests[1].Query.Contains(s.Call) && fake.Requests[2].Query.Contains("K1ABC"),
+            "grid, station and three targets rotate without starvation");
+
+        var location = Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString()+".psk-next");
+        try
+        {
+            var a = new Feeds(fake,clock,location);
+            fake.Responses.Enqueue(()=>new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests)
+                { Headers={ RetryAfter=new System.Net.Http.Headers.RetryConditionHeaderValue(clock.Now.AddMinutes(15)) } });
+            var pause=Scan(a,s,prefs);
+            var b = new Feeds(fake,clock,location);
+            clock.Now=clock.Now.AddMinutes(8);
+            var waiting=Scan(b,s,prefs);
+            check(pause.All(f=>f.Status=="Rate limited") && waiting.All(f=>f.Checked==default) &&
+                waiting[0].NextCheck==pause[0].NextCheck && fake.Requests.Count==7,"429 date survives app restart");
+            clock.Now=clock.Now.AddMinutes(7);
+            fake.Responses.Enqueue(Psk);
+            check(Scan(b,s,prefs).Count(f=>f.Checked!=default)==1 && fake.Requests.Count==8,
+                "a single request resumes after the service pause");
+        }
+        finally { File.Delete(location); }
+
+        var rbn=prefs with { Sources=new(false,false,false,false,true,false,false) };
+        var other=new Feeds(fake,clock);
+        fake.Responses.Enqueue(()=>
+        {
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests);
+            response.Headers.TryAddWithoutValidation("x-ratelimit-after","450");
+            return response;
+        });
+        var r=Scan(other,s,rbn);
+        check(r.Count==2 && r.All(f=>f.NextCheck==clock.Now.AddSeconds(450)) &&
+            fake.Requests.Count==9,"RBN custom pause blocks the next call on the same host");
+
+        var weather=prefs with { Sources=new(false,false,false,true,false,false,false) };
+        fake.Responses.Enqueue(()=>
+        {
+            var response=Reply($$"""[{"time_tag":"{{clock.Now:O}}","Kp":3}]""");
+            response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"kp\"");
+            response.Headers.CacheControl = new() { MaxAge=TimeSpan.FromMinutes(15) };
+            return response;
+        });
+        var kp=Scan(other,s,weather).Single();
+        check(kp.Kp==3 && kp.NextCheck==clock.Now.AddMinutes(15),"NOAA cache lifetime can extend local polling");
+        clock.Now=clock.Now.AddMinutes(15);
+        fake.Responses.Enqueue(()=>new HttpResponseMessage(System.Net.HttpStatusCode.NotModified));
+        var same=Scan(other,s,weather).Single();
+        check(fake.IfNoneMatch=="\"kp\"" && same.Observed==kp.Observed && same.LastSuccess==clock.Now,
+            "conditional request preserves original observation time");
+
+        var wspr=prefs with { Sources=new(false,false,true,false,false,false,false) };
+        fake.Responses.Enqueue(()=>Reply("""{"data":[]}"""));
+        Scan(other,s with { Bands=["20m","70cm"] },wspr);
+        var query=Uri.UnescapeDataString(fake.Requests.Last().Query);
+        var changed = Scan(other,s with { Bands=["2m"] },wspr).Single();
+        check(query.Contains("band IN (14,432)") && query.Contains("INTERVAL 30 MINUTE") &&
+            changed.Status=="Queued" && fake.Responses.Count==0,"bounded WSPR query and cross-filter cooldown");
+        clock.Now=clock.Now.AddMinutes(5);
+        fake.Responses.Enqueue(()=>Reply("""{"data":[]}"""));
+        Scan(other,s with { Bands=["2m"] },wspr);
+        var previous=Scan(other,s with { Bands=["20m","70cm"] },wspr).Single();
+        check(previous.NextCheck==clock.Now.AddMinutes(5) && fake.Responses.Count==0,
+            "returning to an expired WSPR URL still respects the latest service slot");
+        var events=prefs with { Sources=new(false,false,false,false,false,false,true) };
+        fake.Responses.Enqueue(()=>Reply("BEGIN:VCALENDAR\nEND:VCALENDAR"));
+        var calendar=Scan(other,s,events).Single();
+        check(calendar.NextCheck==clock.Now.AddDays(1) && calendar.CalendarValid(clock.Now.AddHours(25)) &&
+            !calendar.CalendarValid(clock.Now.AddHours(37)),"daily calendar polling and expiration grace period");
     }
 }

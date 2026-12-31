@@ -1,19 +1,24 @@
+using System.Net.Http.Headers;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = null)
+sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = null, string? pskState = null)
 {
     readonly TimeProvider time = clock ?? TimeProvider.System;
     readonly HttpClient http = new(handler ?? new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All })
     {
         Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 12_000_000,
-        DefaultRequestHeaders = { { "User-Agent","DXAdvisor/1.0 (local amateur radio dashboard)" } }
+        DefaultRequestHeaders = { { "User-Agent","DXAdvisor/0.2b (local amateur radio dashboard)" } }
     };
-    readonly System.Collections.Concurrent.ConcurrentDictionary<string,Feed> cache = new();
-    readonly System.Collections.Concurrent.ConcurrentDictionary<string,DateTimeOffset> limitedUntil = new();
+    readonly ConcurrentDictionary<string,Feed> cache = new();
+    readonly ConcurrentDictionary<string,DateTimeOffset> limitedUntil = new();
     readonly SemaphoreSlim gate = new(1);
+    DateTimeOffset pskNext;
+    DateTimeOffset wsprNext;
+    readonly ConcurrentDictionary<string,(DateTimeOffset? Modified,EntityTagHeaderValue? Tag)> validators = new();
 
     public async Task<List<Feed>> Read(Selection s, string? log, Preferences preferences)
     {
@@ -21,41 +26,151 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         try
         {
             var grid = s.Grid[..4];
-            var query = $"""
-                SELECT toUnixTimestamp(time) AS ts,frequency,tx_sign,rx_sign,tx_loc,rx_loc,snr
-                FROM wspr.rx WHERE time >= now() - INTERVAL 30 MINUTE
-                AND (startsWith(rx_loc,'{grid}') OR startsWith(tx_loc,'{grid}'))
-                ORDER BY time DESC LIMIT 5000 FORMAT JSON
-                """;
             var enabled = preferences.Sources;
             var jobs = new List<Task<Feed>>();
-            if (enabled.Psk)
-            {
-                jobs.Add(Fetch("PSK grid", PskUrl("callsign="+grid+"&modify=grid"),5,ParsePsk));
-                if (s.Call != "")
-                    jobs.Add(Fetch("PSK station",PskUrl("callsign="+Uri.EscapeDataString(s.Call)),5,ParsePsk));
-                foreach (var target in preferences.Targets(s,[]).Where(t => t != s.Call).Take(3))
-                    jobs.Add(Fetch("PSK "+target,PskUrl("senderCallsign="+Uri.EscapeDataString(target)),5,ParsePsk));
-            }
+            var snapshots = enabled.Psk ? ReadPsk(s,preferences) : Task.FromResult(Array.Empty<Feed>());
             if (enabled.Wspr)
-                jobs.Add(Fetch("WSPR","https://db1.wspr.live/?query="+Uri.EscapeDataString(query),5,ParseWspr));
+            {
+                var bands = string.Join(",",s.Bands.Select(b => b switch
+                {
+                    "70cm" => 432, "23cm" => 1296, _ => (int)Radio.Bands[b].Low
+                }).Distinct());
+                var query = $"""
+                    SELECT toUnixTimestamp(time) AS ts,frequency,tx_sign,rx_sign,tx_loc,rx_loc,snr
+                    FROM wspr.rx WHERE time >= now() - INTERVAL 30 MINUTE AND band IN ({bands})
+                    AND (startsWith(rx_loc,'{grid}') OR startsWith(tx_loc,'{grid}'))
+                    ORDER BY time DESC LIMIT 5000 FORMAT JSON
+                    """;
+                jobs.Add(ReadWspr("https://db1.wspr.live/?query="+Uri.EscapeDataString(query)));
+            }
             if (enabled.Noaa)
                 jobs.Add(Fetch("NOAA","https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",10,ParseKp));
             if (enabled.Calendar)
-                jobs.Add(Fetch("HamDXMap","https://hamdxmap.com/en/expeditions/calendar.ics",360,Expedition.Parse));
+                jobs.Add(Fetch("HamDXMap","https://hamdxmap.com/en/expeditions/calendar.ics",1440,Expedition.Parse));
             if (enabled.Rbn)
             {
                 const string rbn = "https://activities.carrierwave.app/v1/rbn/spots?limit=500";
-                jobs.Add(Fetch("RBN sample",rbn,1,ParseRbn));
+                var sample = Fetch("RBN sample",rbn,1,ParseRbn);
+                jobs.Add(sample);
                 if (s.Call != "")
+                {
+                    // Check the sample response before making a second request to the same host.
+                    await sample;
                     jobs.Add(Fetch("RBN station",rbn+"&call="+Uri.EscapeDataString(s.Call),3,ParseRbn));
+                }
             }
             var feeds = (await Task.WhenAll(jobs)).ToList();
+            feeds.InsertRange(0,await snapshots);
             if (enabled.Log)
                 feeds.Add(log == null ? new("WSJT-X",DateTimeOffset.UtcNow,[],"No log") : LogFile.Read(log));
             return feeds;
         }
         finally { gate.Release(); }
+    }
+
+    // The limit applies to the whole PSK service. Read() holds the scan gate while
+    // this rotation picks one due URL. Pending lookups never sleep on the UI scan.
+    async Task<Feed[]> ReadPsk(Selection s,Preferences preferences)
+    {
+        const int interval = 5;
+        var grid = s.Grid[..4];
+        var requests = new List<(string Name,string Url)>
+        {
+            ("PSK grid",PskUrl("callsign="+grid+"&modify=grid"))
+        };
+        if (s.Call != "")
+            requests.Add(("PSK station",PskUrl("callsign="+Uri.EscapeDataString(s.Call))));
+        foreach (var target in preferences.Targets(s,[]).Where(t => t != s.Call).Take(3))
+            requests.Add(("PSK "+target,PskUrl("senderCallsign="+Uri.EscapeDataString(target))));
+
+        DateTimeOffset Due(string url) => cache.GetValueOrDefault(url)?.NextCheck ?? default;
+        var first = requests.MinBy(r => Due(r.Url));
+        var now = time.GetUtcNow();
+        var host = new Uri(first.Url).Host;
+        if (pskNext <= now && Due(first.Url) <= now && limitedUntil.GetValueOrDefault(host) <= now)
+        {
+            try
+            {
+                // Reserve the slot before sending. A second window or a quick restart
+                // must not generate a second initial grid lookup.
+                using var stamp = pskState == null ? null : OpenStamp(pskState);
+                if (stamp != null) pskNext = ReadStamp(stamp);
+                if (pskNext <= now)
+                {
+                    pskNext = now.AddMinutes(interval);
+                    SaveStamp(stamp,pskNext);
+                    var response = await Fetch(first.Name,first.Url,interval,ParsePsk);
+                    pskNext = response.NextCheck ?? time.GetUtcNow().AddMinutes(interval);
+                    SaveStamp(stamp,pskNext);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (pskNext <= now) pskNext = now.AddMinutes(1);
+                return requests.Select(r => (cache.GetValueOrDefault(r.Url) ?? new Feed(r.Name,default,[]))
+                    with { Status="Paused",Detail="Cannot access the shared PSK timer. Check file permissions or other running copies.",
+                        NextCheck=pskNext }).ToArray();
+            }
+        }
+
+        // NextCheck is a forecast for the UI. Keep the actual cache deadlines
+        // separate so editing a call or disabling a source cannot postpone other jobs.
+        var next = pskNext;
+        var projected = new Dictionary<string,Feed>();
+        foreach (var (name,url) in requests.OrderBy(r => Due(r.Url)))
+        {
+            var entry = cache.GetValueOrDefault(url) ?? new Feed(name,default,[],"Queued")
+                { Detail="Waiting for a PSK Reporter time slot." };
+            if (limitedUntil.TryGetValue(host,out var resume) && resume > now)
+            {
+                projected[url] = entry with { Status="Rate limited",NextCheck=resume,
+                    Detail="All snapshots paused until the service can be retried." };
+                continue;
+            }
+            if (entry.NextCheck > next) next = entry.NextCheck.Value;
+            projected[url] = entry with { NextCheck=next };
+            next = next.AddMinutes(interval);
+        }
+        return requests.Select(r => projected[r.Url]).ToArray();
+    }
+
+    static FileStream OpenStamp(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+    }
+
+    static DateTimeOffset ReadStamp(FileStream file)
+    {
+        if (file.Length != sizeof(long)) return default;
+        using var reader = new BinaryReader(file,System.Text.Encoding.UTF8,leaveOpen:true);
+        long ticks = reader.ReadInt64();
+        return ticks >= 0 && ticks <= DateTimeOffset.MaxValue.Ticks ? new(ticks,TimeSpan.Zero) : default;
+    }
+
+    static void SaveStamp(FileStream? file,DateTimeOffset until)
+    {
+        if (file == null) return;
+        file.Position=0;
+        using var writer = new BinaryWriter(file,System.Text.Encoding.UTF8,leaveOpen:true);
+        writer.Write(until.UtcTicks);
+        file.SetLength(sizeof(long));
+        file.Flush();
+    }
+
+    async Task<Feed> ReadWspr(string url)
+    {
+        var now = time.GetUtcNow();
+        if (wsprNext > now)
+        {
+            if (cache.TryGetValue(url,out var hit)) return hit with { NextCheck=wsprNext };
+            return new Feed("WSPR",default,[],"Queued")
+            { NextCheck=wsprNext, Detail="New filters will apply on the next WSPR poll." };
+        }
+        var feed = await Fetch("WSPR",url,5,ParseWspr);
+        // Changing the grid or band filter creates a different URL on the same database.
+        if (feed.NextCheck.HasValue) wsprNext=feed.NextCheck.Value;
+        return feed;
     }
 
     static string PskUrl(string filter) =>
@@ -73,20 +188,40 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         Feed Failure(string state,string reason,DateTimeOffset? retry = null)
         {
             var end = time.GetUtcNow();
-            var next = end.AddMinutes(Math.Min(5,minutes));
+            var next = end.AddMinutes(Math.Min(60,minutes));
             if (retry > next) next = retry.Value;
-            if (state == "Rate limited") next = limitedUntil.AddOrUpdate(host,next,(_,old) => old > next ? old : next);
+            if (state == "Rate limited" || retry > end)
+                next = limitedUntil.AddOrUpdate(host,next,(_,old) => old > next ? old : next);
             // Keep the original timestamps. Old reports must age out even during an outage.
             var last = hit ?? new Feed(name,end,[]);
             return cache[url] = last with { Checked=end,Status=state,Detail=reason,NextCheck=next };
         }
         try
         {
-            using var response = await http.GetAsync(url);
+            using var request = new HttpRequestMessage(HttpMethod.Get,url);
+            if (validators.TryGetValue(url,out var previous))
+            {
+                if (previous.Tag != null) request.Headers.IfNoneMatch.Add(previous.Tag);
+                request.Headers.IfModifiedSince = previous.Modified;
+            }
+            using var response = await http.SendAsync(request);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotModified && hit?.LastSuccess != null)
+            {
+                var checkedAt = time.GetUtcNow();
+                return cache[url] = hit with { Status="OK",Detail="Unchanged.",Checked=checkedAt,
+                    LastSuccess=checkedAt,NextCheck=NextPoll(response,checkedAt,minutes) };
+            }
             if (!response.IsSuccessStatusCode)
             {
                 var retry = response.Headers.RetryAfter;
                 var when = retry?.Date ?? time.GetUtcNow()+retry?.Delta;
+                // Carrier Wave reports its service-wide wait in seconds in a separate header.
+                if (response.Headers.TryGetValues("x-ratelimit-after",out var values) &&
+                    int.TryParse(values.FirstOrDefault(),out var seconds) && seconds > 0)
+                {
+                    var reset = time.GetUtcNow().AddSeconds(seconds);
+                    if (when == null || reset > when) when=reset;
+                }
                 int code = (int)response.StatusCode;
                 return Failure(code == 429 ? "Rate limited" : $"HTTP {code}",
                     code == 429 ? "Request limit reached." : "Service returned an error.",when);
@@ -94,8 +229,9 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             var body = await response.Content.ReadAsStringAsync();
             var result = parse(body);
             var received = time.GetUtcNow();
+            validators[url] = (response.Content.Headers.LastModified,response.Headers.ETag);
             return cache[url] = result with { Name=name,Checked=received,LastSuccess=received,
-                NextCheck=received.AddMinutes(minutes) };
+                NextCheck=NextPoll(response,received,minutes) };
         }
         catch (OperationCanceledException) { return Failure("Timeout","No response within 10 seconds."); }
         catch (HttpRequestException e)
@@ -114,6 +250,14 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         {
             return Failure("Invalid response","Could not read the returned "+name+" data.");
         }
+    }
+
+    static DateTimeOffset NextPoll(HttpResponseMessage response,DateTimeOffset now,int minutes)
+    {
+        var next = now.AddMinutes(minutes);
+        var expires = response.Headers.CacheControl?.MaxAge is {} age ?
+            now + age - (response.Headers.Age ?? TimeSpan.Zero) : response.Content.Headers.Expires;
+        return expires > next ? expires.Value : next;
     }
 
     static string Mode(string value) => value.ToUpperInvariant() switch

@@ -11,7 +11,7 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
         time >= now.AddMinutes(-30) && time <= now.AddMinutes(1);
 
     public bool CalendarValid(DateTimeOffset now) =>
-        Calendar != null && (LastSuccess ?? Checked) >= now.AddHours(-12);
+        Calendar != null && (LastSuccess ?? Checked) >= now.AddHours(-36);
 
     public double? CurrentKp(DateTimeOffset now) =>
         Kp is >= 0 and <= 9 && (Observed ?? Checked) >= now.AddHours(-6) &&
@@ -31,12 +31,12 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
 
         string state = Status;
         string message = Detail;
-        bool warning = Status != "OK" && Status != "Connecting";
+        bool warning = Status != "OK" && Status != "Connecting" && Status != "Queued";
         var usable = valid > 0;
         if (Calendar != null)
         {
             usable = CalendarValid(now);
-            message += usable ? $"  {Expedition.ActiveCalls([this],now).Length} scheduled calls today." : "  Calendar over 12 h old. Matching paused.";
+            message += usable ? $"  {Expedition.ActiveCalls([this],now).Length} scheduled calls today." : "  Calendar over 36 h old. Matching paused.";
             if (!usable && !warning) state = "Stale";
         }
         else if (Kp != null)
