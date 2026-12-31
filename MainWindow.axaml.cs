@@ -4,7 +4,6 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
-using System.Text.Json;
 
 namespace DXAdvisor;
 
@@ -15,7 +14,7 @@ record Settings(Selection Station, string Path, bool Notifications)
     public bool WatchInitialized { get; init; }
     public Settings WithExamples()
     {
-        if (WatchInitialized || Station.Watch.Length > 0 || Options.Rare.Length > 0)
+        if (WatchInitialized || Station.Watch is { Length:>0 } || Options.Rare.Length > 0)
             return this with { WatchInitialized=true };
         return new WatchEntries([],WatchEntries.Examples).Apply(this);
     }
@@ -115,19 +114,14 @@ public partial class MainWindow : Window
         Closed += (_,_) => { closed=true; monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); DismissToast(); };
         Opened += async (_,_) =>
         {
-            try
+            if (SettingsStore.Load(FileName,Example,out var recovered) is {} config)
             {
-                if (File.Exists(FileName) && JsonSerializer.Deserialize<Settings>(File.ReadAllText(FileName)) is { Station: { Demo:false } s, Path: not null } config && config.Options?.Valid() == true && config.Layout?.Valid() == true)
-                {
-                    saved = config.WithExamples();
-                    ArrangeCards(saved.Layout);
-                    if (s.Valid()) { Start(saved); return; }
-                }
+                saved = config;
+                ArrangeCards(saved.Layout);
+                if (recovered) ShowError("Restored settings from the previous backup.");
+                if (saved.Station.Valid()) { Start(saved); return; }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-            {
-                ShowError("Saved settings could not be read.");
-            }
+            else if (File.Exists(FileName)) ShowError("Saved settings could not be read.");
             Page(Welcome);
             await EditStation();
         };
@@ -184,9 +178,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FileName)!);
-            File.WriteAllText(FileName+".tmp",JsonSerializer.Serialize(saved));
-            File.Move(FileName+".tmp",FileName,true);
+            SettingsStore.Save(FileName,saved);
             Error.IsVisible = false;
             return true;
         }

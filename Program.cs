@@ -38,7 +38,7 @@ record Selection(string Grid, string Call, string[] Bands, string[] Modes, strin
 {
     public bool Valid() => Grid is { Length: 4 or 6 } && Radio.Position(Grid) != null &&
         (Call == "" || Call != null && Regex.IsMatch(Call, @"\A[A-Z0-9/]{3,18}\z") && Call.Any(char.IsDigit) && Call.Any(char.IsLetter)) &&
-        Bands is { Length: > 0 and <= 17 } && Bands.All(Radio.Bands.ContainsKey) &&
+        Bands is { Length: > 0 and <= 17 } && Bands.All(b => b!=null && Radio.Bands.ContainsKey(b)) &&
         Modes is { Length: > 0 and <= 20 } && Modes.All(Radio.Modes.Contains) &&
         Watch is { Length: <= 30 } && Watch.All(w => Regex.IsMatch(w ?? "", @"\A[A-Z0-9/]{2,18}\*?\z")) &&
         Dx is >= 0 and <= 20000;

@@ -87,6 +87,23 @@ static class StabilityChecks
         queue.Update(batch,rules,station.Grid);
         queue.Update(Analyze(),rules,station.Grid);
         check(queue.Next(now,rules)==null,"withdrawn notifications leave the queue");
+        var partial = DXAdvisor.SettingsStore.Parse("""{"Station":{"Grid":"JO32","Demo":false},"Path":""}""",station);
+        check(partial?.Station.Valid()==true && partial.Station.Watch.Length==0 && partial.Station.Call=="",
+            "partial settings recover missing selections without inventing a callsign");
+        var dir = Directory.CreateTempSubdirectory("DXAdvisor-check-");
+        try
+        {
+            var path = Path.Combine(dir.FullName,"station.json");
+            DXAdvisor.SettingsStore.Save(path,partial!);
+            DXAdvisor.SettingsStore.Save(path,partial! with { Notifications=true });
+            File.WriteAllText(path,"{invalid");
+            var restored = DXAdvisor.SettingsStore.Load(path,station,out var recovered);
+            check(recovered && restored?.Station.Grid=="JO32","corrupt primary settings recover from last valid backup");
+            DXAdvisor.SettingsStore.Save(path,restored!);
+            check(DXAdvisor.SettingsStore.Load(path,station,out recovered)!=null && !recovered &&
+                File.ReadAllText(path+".bak").Contains("JO32"),"saving after recovery preserves valid backup");
+        }
+        finally { dir.Delete(true); }
         // Next check
     }
 }
