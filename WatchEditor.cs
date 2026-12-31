@@ -105,12 +105,11 @@ sealed class WatchEditor : Window
             editor.Text = (current with { Rare=[..current.Rare,..extra] }).Format();
             issue.Text = "";
         };
-        cancel.Click += (_,_) => Close();
-        apply.Click += (_,_) =>
+        DialogActions.Bind(this,apply,cancel,() =>
         {
             if (!WatchEntries.Parse(editor.Text,out var value,out var error)) { issue.Text=error; return; }
             Close(value);
-        };
+        });
         var body = new Grid { Margin=new Thickness(22), RowDefinitions=new("Auto,Auto,*,Auto,Auto") };
         var heading = new TextBlock { Text="Watch calls & prefixes",FontSize=21,FontWeight=FontWeight.Bold };
         var help = new TextBlock

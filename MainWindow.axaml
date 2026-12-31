@@ -1,5 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="DXAdvisor.MainWindow" Title="DX Advisor 0.2b" Width="1010" Height="716"
+        x:Class="DXAdvisor.MainWindow" Title="DX Advisor" Width="1010" Height="716"
         MinWidth="830" MinHeight="565" Background="#F0F4F6" Foreground="#162C3A" FontSize="13">
   <Window.Styles>
     <Style Selector="TextBlock.label">
@@ -46,10 +46,19 @@
           <Rectangle Width="4" Height="15" Fill="#54E0B8"/>
           <Rectangle Width="4" Height="23" Fill="#54E0B8"/>
         </StackPanel>
-        <TextBlock Grid.Column="1" Text="DX Advisor" Foreground="White" FontSize="21" FontWeight="Bold" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="2" x:Name="Station" Margin="22,0" VerticalAlignment="Center" Foreground="#B4D3E1"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <TextBlock Text="DX Advisor" Foreground="White" FontSize="21" FontWeight="Bold" VerticalAlignment="Center"/>
+          <HyperlinkButton NavigateUri="https://www.qrz.com/db/PD3AN" Padding="0" Margin="0,5,0,0"
+                           VerticalAlignment="Center" ToolTip.Tip="View PD3AN on QRZ.com" Cursor="Hand">
+            <TextBlock Text="by PD3AN" Foreground="#54E0B8" FontSize="13" TextDecorations="Underline"/>
+          </HyperlinkButton>
+        </StackPanel>
+        <StackPanel Grid.Column="2" Name="StationInfo" Margin="12,0,18,0" VerticalAlignment="Center" IsVisible="False">
+          <TextBlock Name="StationLabel" Text="YOUR STATION" FontSize="11" LetterSpacing="1" Foreground="#B4D3E1" TextAlignment="Right"/>
+          <TextBlock Name="Station" FontWeight="SemiBold" FontSize="14" Foreground="White" TextAlignment="Right" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
         <Button Grid.Column="3" Classes="header" Name="ExitDemo" Content="Exit sample" IsVisible="False" Margin="0,0,10,0"/>
-        <Button Grid.Column="4" Classes="header" Name="Configure" Content="Station &amp; filters" Margin="0,0,10,0"/>
+        <Button Grid.Column="4" Classes="header" Name="Configure" Content="Station &amp; Bands" Margin="0,0,10,0"/>
         <Button Grid.Column="5" Classes="header" Name="OpenOptions" Content="Options…"/>
       </Grid>
     </Border>
@@ -112,7 +121,7 @@
               <TextBlock Classes="label" Grid.Column="5" Text="Me" HorizontalAlignment="Right"/>
             </Grid>
             <ScrollViewer Grid.Row="2"><StackPanel Name="Ranking" Margin="0,0,22,0"/></ScrollViewer>
-            <TextBlock Grid.Row="3" Text="Unique calls  ·  Area 72%   /   WSPR 20%   /   Me 8%" Classes="label" Margin="0,9,0,0"/>
+            <TextBlock Grid.Row="3" Text="Unique calls per mode  ·  WSPR per band" Classes="label" Margin="0,9,0,0"/>
           </Grid>
         </Border>
         <Border Grid.Column="2" Name="AlertsPanel" Classes="card">
@@ -144,60 +153,12 @@
         <Button Grid.Column="1" Name="ShowFeeds" Content="Sources &amp; scoring"/>
       </Grid>
     </Grid>
-    <ScrollViewer Grid.Row="1" Name="Setup" IsVisible="False">
-      <StackPanel Margin="24,16" Spacing="10" MaxWidth="900">
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
-          <TextBlock Name="SettingsTitle" Text="Station settings" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
-          <Button Grid.Column="1" Name="Demo" Content="Try sample" Margin="0,0,10,0"/>
-          <Button Grid.Column="2" Name="Cancel" Content="Cancel" Margin="0,0,10,0"/>
-          <Button Grid.Column="3" Name="Apply" Classes="primary" Content="Start monitoring"/>
-        </Grid>
-        <TextBlock Name="Error" Foreground="#A23516" TextWrapping="Wrap" IsVisible="False"/>
-        <Border Classes="card">
-          <StackPanel Spacing="7">
-            <Grid ColumnDefinitions="130,150,*,Auto">
-              <StackPanel Margin="0,0,10,0" Spacing="4">
-                <TextBlock Text="Grid square" Classes="label"/>
-                <TextBox Name="Locator" Watermark="JO22 / JO22AA" MaxLength="6"/>
-              </StackPanel>
-              <StackPanel Grid.Column="1" Margin="0,0,10,0" Spacing="4">
-                <TextBlock Text="My callsign" Classes="label"/>
-                <TextBox Name="Callsign" Watermark="Optional" MaxLength="18"/>
-              </StackPanel>
-              <StackPanel Grid.Column="2" Margin="0,0,10,0" Spacing="4">
-                <TextBlock Text="Watch calls &amp; prefixes" Classes="label"/>
-                <TextBox Name="Watchlist" AcceptsReturn="True" TextWrapping="Wrap" Height="86"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto" Padding="10,6,24,6" Watermark="4U1UN, K1ABC, 3Y0*"/>
-              </StackPanel>
-              <StackPanel Grid.Column="3" Spacing="4">
-                <TextBlock Text="DX &amp; distance" Classes="label"/>
-                <Button Name="BandLimits" Content="Distance by band…"/>
-              </StackPanel>
-            </Grid>
-            <TextBlock Text="Use one call per line or commas. Add * for a prefix, or | and a label for a Rare station. Exact calls and your grid go to enabled spot services. Prefixes match incoming reports." TextWrapping="Wrap" Foreground="#536877"/>
-          </StackPanel>
-        </Border>
-        <Border Classes="card">
-          <StackPanel Spacing="6">
-            <TextBlock Text="Bands" FontWeight="Bold" FontSize="15"/>
-            <WrapPanel Name="BandOptions"/>
-            <TextBlock Text="Modes" FontWeight="Bold" FontSize="15"/>
-            <WrapPanel Name="ModeOptions"/>
-            <TextBlock Text="WSPR reports inform propagation. Select WSPR to include them in alerts and personal lists." TextWrapping="Wrap" Foreground="#536877"/>
-          </StackPanel>
-        </Border>
-        <Border Classes="card">
-          <StackPanel Spacing="6">
-            <TextBlock Text="WSJT-X  /  ALL.TXT" FontWeight="Bold" FontSize="15"/>
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBox Name="LogPath" Watermark="Auto-detect in the WSJT-X data folder"/>
-              <Button Grid.Column="1" Name="Browse" Content="Browse…" Margin="8,0,0,0"/>
-            </Grid>
-            <TextBlock Text="Reads recent Rx lines locally every minute. A blank path uses auto-detection." Foreground="#536877"/>
-          </StackPanel>
-        </Border>
-      </StackPanel>
-    </ScrollViewer>
+    <StackPanel Grid.Row="1" Name="Welcome" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" IsVisible="False">
+      <TextBlock Text="Set up your station to start monitoring" FontSize="20" FontWeight="SemiBold"/>
+      <Button Name="GetStarted" Content="Station &amp; Bands" Classes="primary" HorizontalAlignment="Center"/>
+    </StackPanel>
+    <TextBlock Grid.Row="1" ZIndex="1" Name="Error" IsVisible="False" VerticalAlignment="Top" Background="White"
+               Foreground="#A23516" Padding="12,6" TextWrapping="Wrap"/>
     <ScrollViewer Grid.Row="1" Name="Info" IsVisible="False" Margin="26,16">
       <StackPanel Spacing="12" Margin="0,0,24,0">
         <Button Name="Back" Content="Back to bands"/>
@@ -208,5 +169,15 @@
         <TextBlock Name="Method" TextWrapping="Wrap" LineHeight="21"/>
       </StackPanel>
     </ScrollViewer>
+    <Border Grid.Row="2" Name="UpdateNotice" IsVisible="False" Background="#D7F3E9" Padding="20,8">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+        <TextBlock Name="UpdateStatus" VerticalAlignment="Center" Foreground="#08493F" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <Button Grid.Column="1" Name="SkipUpdate" Content="Skip this version"/>
+        <Button Grid.Column="2" Classes="primary" Name="OpenUpdate" Content="Update now" ToolTip.Tip="Open the GitHub release page in your browser"/>
+      </Grid>
+    </Border>
+    <Border Grid.RowSpan="3" Name="InlineToast" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+            IsHitTestVisible="False" IsVisible="False" MinWidth="300" MaxWidth="380" Margin="16" Background="White"
+            BorderBrush="#006158" BorderThickness="2" CornerRadius="8"/>
   </Grid>
 </Window>

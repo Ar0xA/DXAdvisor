@@ -11,16 +11,17 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
     readonly HttpClient http = new(handler ?? new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All })
     {
         Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 12_000_000,
-        DefaultRequestHeaders = { { "User-Agent","DXAdvisor/0.2b (local amateur radio dashboard)" } }
+        DefaultRequestHeaders = { { "User-Agent",$"DXAdvisor/{DXAdvisor.Updates.Installed} (local amateur radio dashboard)" } }
     };
     readonly ConcurrentDictionary<string,Feed> cache = new();
     readonly ConcurrentDictionary<string,DateTimeOffset> limitedUntil = new();
     readonly SemaphoreSlim gate = new(1);
     DateTimeOffset pskNext;
+    DateTimeOffset targetNext;
     DateTimeOffset wsprNext;
     readonly ConcurrentDictionary<string,(DateTimeOffset? Modified,EntityTagHeaderValue? Tag)> validators = new();
 
-    public async Task<List<Feed>> Read(Selection s, string? log, Preferences preferences)
+    public async Task<List<Feed>> Read(Selection s, string? log, Preferences preferences, bool liveHealthy=false, string[]? targets=null)
     {
         await gate.WaitAsync();
         try
@@ -28,7 +29,8 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             var grid = s.Grid[..4];
             var enabled = preferences.Sources;
             var jobs = new List<Task<Feed>>();
-            var snapshots = enabled.Psk ? ReadPsk(s,preferences) : Task.FromResult(Array.Empty<Feed>());
+            var fallback = enabled.Live && liveHealthy ? Array.Empty<string>() : targets ?? preferences.Targets(s,[]);
+            var snapshots = enabled.Psk ? ReadPsk(s,fallback) : Task.FromResult(Array.Empty<Feed>());
             if (enabled.Wspr)
             {
                 var bands = string.Join(",",s.Bands.Select(b => b switch
@@ -44,7 +46,14 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 jobs.Add(ReadWspr("https://db1.wspr.live/?query="+Uri.EscapeDataString(query)));
             }
             if (enabled.Noaa)
-                jobs.Add(Fetch("NOAA","https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",10,ParseKp));
+                jobs.Add(ReadKp());
+            if (enabled.Pota)
+            {
+                jobs.Add(Fetch("POTA","https://api.pota.app/spot/activator",1,body => ParsePota(body,time.GetUtcNow())));
+                jobs.Add(Fetch("POTA schedule","https://api.pota.app/activation",15,ParseSchedule));
+            }
+            if (enabled.Cluster)
+                jobs.Add(Fetch("DX Cluster","https://api.g7vrd.co.uk/spots/recent?seconds=1800",2,ParseCluster));
             if (enabled.Calendar)
                 jobs.Add(Fetch("HamDXMap","https://hamdxmap.com/en/expeditions/calendar.ics",1440,Expedition.Parse));
             if (enabled.Rbn)
@@ -70,7 +79,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
 
     // The limit applies to the whole PSK service. Read() holds the scan gate while
     // this rotation picks one due URL. Pending lookups never sleep on the UI scan.
-    async Task<Feed[]> ReadPsk(Selection s,Preferences preferences)
+    async Task<Feed[]> ReadPsk(Selection s,string[] targets)
     {
         const int interval = 5;
         var grid = s.Grid[..4];
@@ -80,10 +89,12 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         };
         if (s.Call != "")
             requests.Add(("PSK station",PskUrl("callsign="+Uri.EscapeDataString(s.Call))));
-        foreach (var target in preferences.Targets(s,[]).Where(t => t != s.Call).Take(3))
-            requests.Add(("PSK "+target,PskUrl("senderCallsign="+Uri.EscapeDataString(target))));
+        // One shared fallback turn prevents a large watchlist from starving grid and station history.
+        var targetUrls = targets.Select(call => PskUrl("senderCallsign="+Uri.EscapeDataString(call))).ToArray();
+        var targetUrl = targetUrls.MinBy(url => cache.GetValueOrDefault(url)?.NextCheck ?? default);
+        if (targetUrl != null) requests.Add(("PSK targets",targetUrl));
 
-        DateTimeOffset Due(string url) => cache.GetValueOrDefault(url)?.NextCheck ?? default;
+        DateTimeOffset Due(string url) => url == targetUrl ? targetNext : cache.GetValueOrDefault(url)?.NextCheck ?? default;
         var first = requests.MinBy(r => Due(r.Url));
         var now = time.GetUtcNow();
         var host = new Uri(first.Url).Host;
@@ -101,6 +112,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                     SaveStamp(stamp,pskNext);
                     var response = await Fetch(first.Name,first.Url,interval,ParsePsk);
                     pskNext = response.NextCheck ?? time.GetUtcNow().AddMinutes(interval);
+                    if (first.Url == targetUrl) targetNext = pskNext;
                     SaveStamp(stamp,pskNext);
                 }
             }
@@ -127,9 +139,19 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                     Detail="All snapshots paused until the service can be retried." };
                 continue;
             }
-            if (entry.NextCheck > next) next = entry.NextCheck.Value;
+            if (Due(url) > next) next = Due(url);
             projected[url] = entry with { NextCheck=next };
             next = next.AddMinutes(interval);
+        }
+        if (targetUrl != null)
+        {
+            var history = targetUrls.Select(url => cache.GetValueOrDefault(url)).OfType<Feed>().ToArray();
+            var last = history.MaxBy(f => f.Checked);
+            var slot = projected[targetUrl];
+            if (last != null && slot.Status != "Rate limited")
+                projected[targetUrl] = last with { NextCheck=slot.NextCheck,
+                    Spots=history.SelectMany(f => f.Spots).Where(p => p.Recent(now)).ToList(),
+                    Detail=$"Fallback rotation: {targets.Length} exact calls. "+last.Detail };
         }
         return requests.Select(r => projected[r.Url]).ToArray();
     }
@@ -301,6 +323,108 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         return new("",default,items);
     }
 
+    static string Text(JsonElement row,string key) => row.ValueKind == JsonValueKind.Object && row.TryGetProperty(key,out var value)
+        ? value.ToString().Trim() : "";
+
+    static string? ParkLabel(JsonElement row)
+    {
+        var reference = Text(row,"reference").ToUpperInvariant();
+        if (!Regex.IsMatch(reference,@"\A[A-Z0-9]+-[0-9]+\z")) return null;
+        var name = Text(row,"name");
+        if (name == "") name = Text(row,"parkName");
+        return name == "" ? reference : reference+" · "+name;
+    }
+
+    public static Feed ParseSchedule(string body)
+    {
+        using var doc = JsonDocument.Parse(body);
+        List<Activation> items = [];
+        int rejected = 0;
+        foreach (var row in doc.RootElement.EnumerateArray())
+        {
+            bool ReadTime(string prefix,out DateTimeOffset value) => DateTimeOffset.TryParseExact(
+                Text(row,prefix+"Date")+" "+Text(row,prefix+"Time"),"yyyy-MM-dd HH:mm",CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,out value);
+            var call = Text(row,"activator").ToUpperInvariant();
+            if (call == "" || ParkLabel(row) is not {} park || !ReadTime("start",out var start) ||
+                !ReadTime("end",out var end) || end.Date < start.Date)
+            {
+                rejected++;
+                continue;
+            }
+            if (end <= start) end = end.AddDays(1);
+            items.Add(new(call,park,start,end));
+        }
+        if (rejected > 0 && items.Count == 0) throw new FormatException();
+        return new("POTA schedule",default,[],Schedule:items) { Skipped=rejected };
+    }
+
+    public static Feed ParsePota(string body, DateTimeOffset received)
+    {
+        using var doc = JsonDocument.Parse(body);
+        List<Spot> items = [];
+        int rejected = 0;
+        foreach (var row in doc.RootElement.EnumerateArray())
+        {
+            string Field(string key) => Text(row,key).ToUpperInvariant();
+            var call = Field("activator");
+            if (call == Field("spotter") && Regex.IsMatch(Field("comments"),@"\bQRT\b")) continue;
+            DateTimeOffset? expires = null;
+            if (int.TryParse(Field("expire"),out var seconds))
+            {
+                if (seconds <= 0) continue;
+                expires = received.AddSeconds(seconds);
+            }
+            var mode = Mode(Field("mode"));
+            if (Field("invalid") is "TRUE" or "1" || !Regex.IsMatch(call,@"\A[A-Z0-9/]{3,18}\z") ||
+                ParkLabel(row) is not {} park || mode == "" ||
+                !double.TryParse(Field("frequency"),NumberStyles.Float,CultureInfo.InvariantCulture,out var khz) ||
+                !double.IsFinite(khz) || khz <= 0 || !DateTimeOffset.TryParse(Field("spotTime"),CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,out var time))
+            {
+                rejected++;
+                continue;
+            }
+            // The spotter may be the activator. Neither the spotter nor the park grid proves reception.
+            var parkGrid = Radio.Position(Field("grid6")) != null ? Field("grid6") : Field("grid4");
+            items.Add(new(time,khz/1000,mode,call,"",Source:"POTA",Park:park,Expires:expires,ParkGrid:parkGrid));
+        }
+        if (rejected > 0 && items.Count == 0) throw new FormatException();
+        return new("POTA",default,items) { Skipped=rejected };
+    }
+
+    public static Feed ParseCluster(string body)
+    {
+        using var doc = JsonDocument.Parse(body);
+        List<Spot> items = [];
+        int rejected = 0;
+        foreach (var row in doc.RootElement.GetProperty("spots").EnumerateArray())
+        {
+            string Field(string key) => Text(row,key).ToUpperInvariant();
+            var tx = Field("remote");
+            var rx = Field("source");
+            if (tx == "" || rx == "" || !long.TryParse(Field("hz"),out var hz) || hz <= 0 ||
+                !DateTimeOffset.TryParse(Field("ts"),CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,out var time))
+            {
+                rejected++;
+                continue;
+            }
+            var note = Field("note");
+            if (tx == rx || Regex.IsMatch(note,@"\bQRT\b")) continue;
+            var mode = Mode(Field("mode"));
+            if (mode == "") mode = Mode(Regex.Match(note,@"\b(FT8|FT4|CW|SSB|USB|LSB|PHONE|FM|RTTY|MSK144|Q65|JT65|JT9|JS8|PSK31|WSPR)\b").Value);
+            var pota = Regex.IsMatch(note,@"\bPOTA\b");
+            var park = Regex.Match(note,@"\b[A-Z]{2}-[0-9]{4,6}\b").Value;
+            if (!pota && Regex.IsMatch(note,@"\b(WWFF|SOTA|IOTA)\b")) park = "";
+            var grid = Field("sourcegrid");
+            items.Add(new(time,hz/1e6,mode,tx,rx,Field("remotegrid"),Radio.Position(grid) == null ? "" : grid,
+                Source:"DX Cluster",Park:park == "" ? null : park,CqPota:pota));
+        }
+        if (rejected > 0 && items.Count == 0) throw new FormatException();
+        return new("DX Cluster",default,items) { Skipped=rejected };
+    }
+
     public static Feed ParseRbn(string body)
     {
         using var doc = JsonDocument.Parse(body);
@@ -312,14 +436,61 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         return new("",default,items);
     }
 
-    public static Feed ParseKp(string body)
+    async Task<Feed> ReadKp()
+    {
+        var primary = await Fetch("NOAA","https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",10,
+            body => ParseKp(body,time.GetUtcNow()));
+        if (primary.Status == "OK" && primary.CurrentKp(time.GetUtcNow()) != null) return primary;
+
+        // A second request to the same host won't help with DNS, timeouts or throttling.
+        var attempts = new List<Feed> { primary };
+        if (primary.Status is not ("Offline" or "Timeout" or "Rate limited"))
+        {
+            var estimate = await Fetch("NOAA 1-minute estimate","https://services.swpc.noaa.gov/json/planetary_k_index_1m.json",10,
+                body => ParseKp(body,time.GetUtcNow(),"estimated_kp"));
+            attempts.Add(estimate);
+        }
+        if (!attempts.Any(f => f.Status == "OK" && f.CurrentKp(time.GetUtcNow()) != null))
+            attempts.Add(await Fetch("W5MMW","https://solar.w5mmw.net/solar.json",10,ParseSolar));
+
+        var now = time.GetUtcNow();
+        var selected = attempts.Where(f => f.CurrentKp(now) != null)
+            .OrderByDescending(f => f.Status == "OK").ThenByDescending(f => f.Observed).FirstOrDefault() ?? primary;
+        var issues = attempts.Where(f => f != selected).Select(f => $"{f.Name}: {f.HealthAt(now).State}");
+        var note = selected.Name == "W5MMW" ? "NOAA via W5MMW (snapshot time). " : "";
+        return selected with { Detail=note+string.Join("; ",issues)+". "+selected.Detail };
+    }
+
+    // SWPC's zone-less time_tag is UTC, not the operator's local time.
+    static bool KpReading(string timestamp,string text,out DateTimeOffset observed,out double kp)
+    {
+        kp = 0;
+        return DateTimeOffset.TryParse(timestamp,CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,out observed) &&
+            double.TryParse(text,NumberStyles.Float,CultureInfo.InvariantCulture,out kp) && kp is >= 0 and <= 9;
+    }
+
+    public static Feed ParseKp(string body,DateTimeOffset now,string field="Kp")
     {
         using var doc = JsonDocument.Parse(body);
-        var row = doc.RootElement.EnumerateArray().Last();
-        var observed = row.GetProperty("time_tag").GetDateTimeOffset();
-        double value = double.Parse(row.GetProperty("Kp").ToString());
-        if (!double.IsFinite(value) || value is < 0 or > 9) throw new FormatException();
-        return new Feed("",default,[],Kp:value) { Observed=observed };
+        Feed? latest = null;
+        foreach (var row in doc.RootElement.EnumerateArray())
+        {
+            if (!KpReading(Text(row,"time_tag"),Text(row,field),out var observed,out var kp) ||
+                observed > now.AddMinutes(1) || observed <= latest?.Observed) continue;
+            latest = new Feed("",default,[],Kp:kp) { Observed=observed };
+        }
+        return latest ?? throw new FormatException();
+    }
+
+    static Feed ParseSolar(string body)
+    {
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        var index = root.GetProperty("current").GetProperty("kindex");
+        if (!KpReading(Text(root,"observed_utc"),Text(index,"value"),out var observed,out var kp))
+            throw new FormatException();
+        return new Feed("",default,[],Kp:kp) { Observed=observed };
     }
 }
 
@@ -357,7 +528,7 @@ static class LogFile
         {
             return new("WSJT-X",DateTimeOffset.UtcNow,[],"Unreadable")
             {
-                Detail=e is FileNotFoundException or DirectoryNotFoundException ? "File missing. Check Station & filters." :
+                Detail=e is FileNotFoundException or DirectoryNotFoundException ? "File missing. Check Station & Bands." :
                     e is UnauthorizedAccessException ? "Read access denied." : "Check the selected log path."
             };
         }
@@ -375,6 +546,6 @@ static class LogFile
         if (!Regex.IsMatch(call,@"^[A-Z0-9/]{3,18}$") || !call.Any(char.IsDigit) || !call.Any(char.IsLetter) ||
             call is "RR73" or "73" || Radio.Position(call) != null) return null;
         var grid = cols.Length > index+1 && cols[index+1] != "RR73" && Radio.Position(cols[index+1]) != null ? cols[index+1] : "";
-        return new(time,mhz,cols[3],call,"Local",grid,Snr:snr,Source:"WSJT-X");
+        return new(time,mhz,cols[3],call,"Local",grid,Snr:snr,Source:"WSJT-X",CqPota:index == 9 && cols[8] == "POTA");
     }
 }

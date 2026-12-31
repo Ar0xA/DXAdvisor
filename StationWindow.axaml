@@ -1,0 +1,76 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DXAdvisor.StationWindow" Title="DX Advisor · Station &amp; Bands"
+        Width="734" Height="614" MinWidth="674" MinHeight="480" WindowStartupLocation="CenterOwner"
+        Background="#F3F6F8" Foreground="#162C3A" FontSize="13">
+  <Window.Styles>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="#536877"/>
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="18,11"/>
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="MinWidth" Value="90"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Background="#102F40" Padding="22,13">
+      <TextBlock Text="Station &amp; Bands" Foreground="White" FontSize="21" FontWeight="Bold"/>
+    </Border>
+    <ScrollViewer Grid.Row="1">
+      <StackPanel Margin="18,12,22,12" Spacing="10">
+        <Border Classes="card">
+          <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="16">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Grid square" Classes="label"/>
+              <TextBox Name="Locator" Watermark="JO22 / JO22AA" MaxLength="6"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="4">
+              <TextBlock Text="My callsign" Classes="label"/>
+              <TextBox Name="Callsign" Watermark="Optional" MaxLength="18"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4">
+              <TextBlock Text="DX &amp; distance" Classes="label"/>
+              <Button Name="BandLimits" Content="Distance by band…"/>
+            </StackPanel>
+          </Grid>
+        </Border>
+        <Border Classes="card">
+          <StackPanel Spacing="6">
+            <TextBlock Text="Bands" FontWeight="Bold" FontSize="15"/>
+            <WrapPanel Name="BandOptions"/>
+            <TextBlock Text="Modes" FontWeight="Bold" FontSize="15"/>
+            <WrapPanel Name="ModeOptions"/>
+            <TextBlock Text="WSPR reports inform propagation. Select WSPR to include them in alerts and personal lists." TextWrapping="Wrap" Foreground="#536877"/>
+          </StackPanel>
+        </Border>
+        <Border Classes="card">
+          <StackPanel Spacing="6">
+            <TextBlock Text="WSJT-X  /  ALL.TXT" FontWeight="Bold" FontSize="15"/>
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBox Name="LogPath" Watermark="Auto-detect in the WSJT-X data folder"/>
+              <Button Grid.Column="1" Name="Browse" Content="Browse…" Margin="8,0,0,0"/>
+            </Grid>
+            <TextBlock Text="Reads recent Rx lines locally every minute. A blank path uses auto-detection." TextWrapping="Wrap" Foreground="#536877"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Padding="22,12" Background="White">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+        <Button Name="Demo" Content="Try sample" Margin="0,0,10,0"/>
+        <TextBlock Grid.Column="1" Name="Problem" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#9E3216"/>
+        <Button Grid.Column="2" Name="Dismiss" Content="Cancel" IsCancel="True" Margin="10,0"/>
+        <Button Grid.Column="3" Name="Apply" Content="Start monitoring" IsDefault="True" Background="#00594F" Foreground="White"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

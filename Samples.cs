@@ -48,6 +48,17 @@ static class Checks
             Console.WriteLine("Passed " + name);
         }
         var now = DateTimeOffset.UtcNow;
+        const string releases = """
+            [{"tag_name":"0.10b","draft":false},{"tag_name":"0.9b","draft":false},
+             {"tag_name":"1.0","draft":true},{"tag_name":"invalid","draft":false}]
+            """;
+        Check(DXAdvisor.Updates.FindUpdate(releases,"0.2b",null)=="0.10b" &&
+            DXAdvisor.Updates.FindUpdate(releases,"0.10b",null)==null &&
+            DXAdvisor.Updates.FindUpdate(releases,"0.10",null)==null,"GitHub beta release ordering and draft exclusion");
+        Check(DXAdvisor.Updates.FindUpdate(releases,"0.2b","0.10b")==null &&
+            DXAdvisor.Updates.FindUpdate(releases,"0.2b","0.9b")=="0.10b" &&
+            DXAdvisor.Updates.ReleasePage("0.10b").AbsoluteUri=="https://github.com/Ar0xA/DXAdvisor/releases/tag/0.10b",
+            "skip only the selected update and link to its GitHub release");
         var ts = now.ToUnixTimeSeconds();
         var s = new Selection("JO22AA","PA0EX",["40m","20m","2m","70cm"],["FT8","CW"],["JA*"],3000,true);
         Check(s.Valid() && !(s with { Grid="JO99YY" }).Valid() && Radio.Distance("JO22","FN42") is > 5000 and < 6000,"locator and distance");
@@ -77,6 +88,34 @@ static class Checks
         var top = Analyze([new("",now,items)]).Ranking.First();
         Check(top.Band=="20m" && top.Nearby==2,
             "regional activity beats 100 personal reports, stale and duplicate filtering");
+        var modes = s with { Modes=["FT8","FT4"],Watch=[] };
+        List<Spot> Activity(double mhz,string mode,int count) => Enumerable.Range(1,count)
+            .Select(i => new Spot(now.AddMinutes(-1),mhz,mode,$"DL{i}ABC","PA1RX","JO62","JO22AA")).ToList();
+        var mixedModes = new Feed("PSK live",now,[..Activity(7.074,"FT8",12),..Activity(7.0475,"FT4",9),
+            ..Activity(14.074,"FT8",6),..Activity(7.074,"FT8",4)]);
+        var ranked = Radio.Analyze(modes,[mixedModes],now).Ranking.ToArray();
+        Check(ranked.Take(3).Select(r => (r.Band,r.Mode,r.Nearby)).SequenceEqual(
+            [("40m","FT8",12),("40m","FT4",9),("20m","FT8",6)]) &&
+            ranked[1].Evidence.Contains("7.0475 MHz") && ranked[1].Evidence.Contains("PSK Reporter: 9"),
+            "40m FT8 and FT4 independently outrank 20m FT8 and expose their supporting reports");
+        var vhfModes = modes with { Bands=["2m","70cm"] };
+        var vhfReports = new Feed("PSK live",now,[..Activity(144.174,"FT8",2),..Activity(432.174,"FT8",1),
+            new(now.AddMinutes(-31),144.170,"FT4","G1OLD","PA1RX","IO81","JO22AA"),
+            new(now,432.170,"FT4","K1FAR","W1RX","FN42","FN31")]);
+        var guessed = new Feed("DX Cluster",now,[new(now,144.170,"","G1DX","PA1RX","IO81","JO22AA",Source:"DX Cluster")]);
+        var listingOnly = new Feed("POTA",now,[new(now,144.170,"FT4","G1DX","",Source:"POTA",Park:"GB-1000")]);
+        var vhfRanks = Radio.Analyze(vhfModes,[vhfReports,guessed,listingOnly,mixedModes],now).Ranking.ToList();
+        Check(vhfRanks.Count==2 && vhfRanks.All(r => r.Mode=="FT8" && r.Last==now.AddMinutes(-1)),
+            "2m and 70cm exclude FT4 from other bands, stale, global and inferred reports");
+        var actual = new Feed("WSJT-X",now,[new(now,144.170,"FT4","G1DX","Local",Source:"WSJT-X")]);
+        var actualRanks = Radio.Analyze(vhfModes,[vhfReports,actual],now).Ranking;
+        Check(actualRanks.Single(r => r.Mode=="FT4") is { Band:"2m", Personal:1, Nearby:0 } &&
+            actualRanks.Single(r => r.Band=="70cm").Mode=="FT8", "real local FT4 only appears on its own band");
+        var beacon = new Feed("WSPR",now,Activity(7.0386,"WSPR",3));
+        Check(Radio.Analyze(modes,[beacon,mixedModes],now).Ranking.Where(r => r.Band=="40m")
+            .All(r => r.Beacons==3 && r.Mode!="WSPR") &&
+            Radio.Analyze(modes,[beacon],now).Ranking.First() is { Mode:"WSPR", Nearby:0, Beacons:3 },
+            "WSPR supplies band context without inventing another mode");
         var gridRules = new PopupRules(Scope:ReceiverScope.MyGrid);
         var nearby = new PopupRules(Scope:ReceiverScope.Nearby,RadiusKm:30);
         var prefs = new Preferences
@@ -102,9 +141,103 @@ static class Checks
         Spot SpotOf(string tx, string rxGrid, double mhz = 14.074, string txGrid = "FN42") =>
             new(day,mhz,"FT8",tx,"PA1RX",txGrid,rxGrid);
         Scan TestScan(params Spot[] spots) => Radio.Analyze(scope,[eventFeed,new("Spots",day,[..spots])],day,prefs);
-        Check(!TestScan().Alerts.Any() && TestScan(SpotOf("VP8TEST","FN42")).Alerts.Single().Expedition &&
+        Check(!TestScan().Alerts.Any() && TestScan(SpotOf("VP8TEST","JO22AA")).Alerts.Single().Expedition &&
             TestScan(SpotOf("W1Z","FN42")).Alerts.Single().SpecialEvent && !TestScan(SpotOf("W1X","FN42")).Alerts.Any(),
             "scheduled DXpedition requires spot, US special-event format");
+        Scan ExpeditionScan(Preferences options, string grid) => Radio.Analyze(scope,
+            [eventFeed,new("Spots",day,[SpotOf("VP8TEST",grid)])],day,options);
+        Check(!ExpeditionScan(prefs,"FN42").Alerts.Any() && !ExpeditionScan(prefs,"").Alerts.Any() &&
+            ExpeditionScan(prefs with { Popups=nearby },"JO21AX").Alerts.Any() &&
+            !ExpeditionScan(prefs with { Popups=nearby },"JO22XX").Alerts.Any() &&
+            ExpeditionScan(new Preferences(),"FN42").Alerts.Any(),"DXpedition spots follow receiver scope by default");
+        var worldwide = ExpeditionScan(prefs with { AlwaysShowExpeditionSpots=true },"FN42").Alerts.Single();
+        Check(worldwide.Expedition && !gridRules.AllowsReceiver(worldwide,scope.Grid),
+            "worldwide DXpedition display keeps pop-up receiver restrictions");
+        var pota = Feeds.ParsePota("""
+            [{"activator":"k1abc/p","reference":"US-1234","frequency":"14074.5","mode":"ft8",
+              "spotTime":"2026-12-31T12:00:00","grid6":"JO22AA","spotter":"K1ABC/P"},{}]
+            """,day);
+        Scan Parks(Preferences options, params Spot[] reports) =>
+            Radio.Analyze(scope,[pota,new("Reports",day,[..reports])],day,options);
+        var parkReport = SpotOf("K1ABC/P","JO22AA");
+        var listing = Parks(new Preferences()).Alerts.Single();
+        Check(pota.Skipped==1 && listing.Tag=="POTA" && listing.Park=="US-1234" && listing.Spot.MHz==14.0745 &&
+            listing.Spot.Time==day && listing.Spot.RxGrid=="" && !Parks(prefs).Alerts.Any() &&
+            !Radio.Analyze(scope,[pota],day.AddMinutes(31)).Alerts.Any(),"POTA parsing, unknown receiver and expiry");
+        var parkHome = Parks(prefs,parkReport).Alerts.Single();
+        Check(parkHome.Spot==parkReport && gridRules.Reason(parkHome)=="POTA · US-1234" &&
+            (gridRules with { Pota=false }).Reason(parkHome)==null &&
+            !Parks(prefs,parkReport with { RxGrid="FN31" }).Alerts.Any() &&
+            Parks(prefs,parkReport with { RxGrid="",Source="WSJT-X" }).Alerts.Single().Park=="US-1234" &&
+            !Parks(prefs,parkReport with { Mode="CW" }).Alerts.Any(),"POTA matching, my grid, local log and notification switch");
+        var parkNearby = prefs with { Popups=nearby };
+        var unrestricted = Parks(parkNearby with { AlwaysShowPotaSpots=true }).Alerts.Single();
+        Check(Parks(parkNearby,parkReport with { RxGrid="JO21AX" }).Alerts.Any() &&
+            !Parks(parkNearby,parkReport with { RxGrid="JO22XX" }).Alerts.Any() &&
+            !nearby.AllowsReceiver(unrestricted,scope.Grid),"POTA nearby and dashboard-only override");
+        var timed = Feeds.ParsePota("""
+            [{"activator":"K1ABC","reference":"US-1000","name":"Test Park","frequency":14074,"mode":"FT8","spotTime":"2026-12-31T12:00:00","expire":45},
+             {"activator":"K1XYZ","spotter":"K1XYZ","comments":"Now QRT"},{"expire":0}]
+            """,day);
+        Check(timed.Skipped==0 && timed.Spots.Single().Park=="US-1000 · Test Park" &&
+            !Radio.Analyze(scope,[timed],day.AddSeconds(45)).Alerts.Any(),"POTA name, QRT and server expiration");
+        var scheduled = Feeds.ParseSchedule("""
+            [{"activator":"K1ABC","reference":"US-1000","startDate":"2026-12-31","endDate":"2026-12-31","startTime":"11:45","endTime":"12:10"}]
+            """) with { Checked=day };
+        var cq = LogFile.Parse("261231_120000 14.074 Rx FT8 -10 0.1 412 CQ POTA K1ABC FN42")!;
+        var decoded = new Feed("WSJT-X",day,[cq]);
+        Check(!Radio.Analyze(scope,[scheduled],day,prefs).Alerts.Any() &&
+            Radio.Analyze(scope,[decoded,scheduled],day,prefs).Alerts.Single().Park=="US-1000 (scheduled)" &&
+            Radio.Analyze(scope,[decoded,scheduled],day.AddMinutes(10),prefs).Alerts.Single().Park=="Park unknown",
+            "local CQ POTA, active schedule matching and end time");
+        var cluster = Feeds.ParseCluster("""
+            {"spots":[{"ts":"2026-12-31T12:00:00Z","remote":"K2ABC","source":"PA1RX","hz":14245000,"note":"USB POTA US-1234"},
+             {"ts":"2026-12-31T12:00:00Z","remote":"DL1XYZ","source":"PA2RX","sourcegrid":"JO22AA","hz":14022000,"note":"CW POTA DE-1234"},
+             {"ts":"2026-12-31T12:00:00Z","remote":"K1ABC/P","source":"PA3RX","sourcegrid":"JO22AA","hz":14074500,"note":"POTA"},
+             {"ts":"2026-12-31T12:00:00Z","remote":"K1ABC","source":"K1ABC","hz":14245000,"note":"POTA SSB"},{}]}
+            """);
+        var voice = scope with { Modes=["CW","SSB","FT8"] };
+        Scan ClusterScan(params Spot[] reports) => Radio.Analyze(voice,[cluster,pota,new("PSK",day,[..reports])],day,prefs);
+        var rxProof = SpotOf("PA4ABC","JO22AA",14.074,"JO21");
+        Check(cluster.Spots.Count==3 && cluster.Skipped==1 && ClusterScan().Alerts.Count()==2 &&
+            ClusterScan().Alerts.Any(p => p.Park=="DE-1234" && p.Spot.Mode=="CW") &&
+            ClusterScan().Alerts.Any(p => p.Park=="US-1234" && p.Spot.Mode=="FT8" && p.Spot.Source=="DX Cluster"),
+            "DX Cluster comment, explicit grid, POTA frequency match and self-spot exclusion");
+        Check(ClusterScan(rxProof).Alerts.Any(p => p.Spot.Mode=="SSB" && p.Spot.RxGrid=="JO22AA") &&
+            !ClusterScan(rxProof,rxProof with { RxGrid="FN42" }).Alerts.Any(p => p.Spot.Mode=="SSB") &&
+            !ClusterScan(rxProof with { Time=day.AddMinutes(-31) }).Alerts.Any(p => p.Spot.Mode=="SSB"),
+            "DX Cluster uses only recent unambiguous PSK receiver grids");
+        Check(Continents.Identify("DL1ABC","")==Continent.Europe && Continents.Identify("K1ABC","")==Continent.NorthAmerica &&
+            Continents.Identify("PY2ABC","")==Continent.SouthAmerica && Continents.Identify("JA1ABC","")==Continent.Asia &&
+            Continents.Identify("ZS6ABC","")==Continent.Africa && Continents.Identify("VK2ABC","")==Continent.Oceania &&
+            Continents.Identify("DP0GVN","")==Continent.Antarctica && Continents.Identify("EA8/K1ABC","")==Continent.Africa &&
+            Continents.Identify("KH6ABC","")==Continent.Oceania && Continents.Identify("K1ABC","JO62")==Continent.Europe &&
+            Continents.Identify("?","")==Continent.None,"all seven continents, operating grids and portable prefixes");
+        Check(!Parks(new Preferences { HiddenContinents=Continent.Europe }).Alerts.Any() &&
+            Parks(new Preferences { HiddenContinents=Continent.NorthAmerica }).Alerts.Single().Direction=="Global",
+            "park grid locates the activator without creating a receiver or band activity");
+        var blocked = prefs with { HiddenContinents=Continent.NorthAmerica | Continent.Asia,
+            AlwaysShowPotaSpots=true, AlwaysShowExpeditionSpots=true };
+        var filterJson = System.Text.Json.JsonSerializer.Serialize(blocked);
+        Check(System.Text.Json.JsonSerializer.Deserialize<Preferences>(filterJson)?.HiddenContinents==blocked.HiddenContinents &&
+            !Parks(blocked,parkReport).Alerts.Any() && !ExpeditionScan(blocked,"JO22AA").Alerts.Any() &&
+            Parks(prefs with { HiddenContinents=Continent.Europe },parkReport).Alerts.Any(),
+            "continent filters persist and apply to targets rather than spotters, even with worldwide overrides");
+        var active = Expedition.ActiveCalls([eventFeed],day);
+        var exact = scope with { Watch=["4U1UN","JA*","DL1ABC/P",scope.Call] };
+        var localTargets = prefs.Targets(exact,active);
+        var worldwideTargets = (prefs with { AlwaysShowExpeditionSpots=true }).Targets(exact,active);
+        var topics = LiveWatch.Topics(exact,localTargets,gridRules);
+        var expanded = LiveWatch.Topics(exact,worldwideTargets,gridRules);
+        Check(localTargets.SequenceEqual(["4U1UN","DL1ABC/P"]) && topics.Contains("pskr/filter/v2/+/+/DL1ABC.P/#") &&
+            expanded.Except(topics).Single()=="pskr/filter/v2/+/+/VP8TEST/#" && !topics.Except(expanded).Any() &&
+            new Preferences().Targets(exact,active).Contains("VP8TEST"),"MQTT exact targets, deduplication and regional versus worldwide expeditions");
+        var detect = prefs with { Popups=gridRules with { PossibleEvents=true } };
+        var possible = Radio.Analyze(scope,[new("Spots",day,[SpotOf("PA100RADIO","JO22AA"),SpotOf("GB80VE","FN42")])],day,detect).Alerts.Single();
+        Check(possible.PossibleEvent && possible.Tag=="EVENT?" && possible.AlertCall=="PA100RADIO" &&
+            detect.Popups.Reason(possible)=="Possible special event" && !TestScan(SpotOf("PA100RADIO","JO22AA")).Alerts.Any() &&
+            Interests.PossibleEvent("DL75DARC") && Interests.PossibleEvent("TM100REF") &&
+            !Interests.PossibleEvent("PA1ABC") && !Interests.PossibleEvent("K1ABC/P"),"optional international event matching and receiver filter");
         var globalRare = TestScan(SpotOf("4U1UN","FN31")).Alerts.Single();
         var home = TestScan(SpotOf("4U1UN","JO22XX")).Alerts.Single();
         var border = TestScan(SpotOf("3Y0ABC","JO21AX")).Alerts.Single();
@@ -127,8 +260,14 @@ static class Checks
             !gridRules.Quiet(TimeSpan.FromHours(23)),"overnight quiet hours");
         var original = System.Text.Json.JsonSerializer.Serialize(new { Station=scope, Path="", Notifications=true });
         var restored = System.Text.Json.JsonSerializer.Deserialize<DXAdvisor.Settings>(original)!;
-        Check(restored.Options.Valid() && restored.Options.Popups.TakeFocus && restored.Layout.Valid() &&
-            !new DXAdvisor.CardLayout("002").Valid(),"legacy settings, layout checks and default focus");
+        Check(restored.Options.Valid() && restored.Layout.Valid() &&
+            !new DXAdvisor.CardLayout("002").Valid(),"legacy settings and layout checks");
+        var miles = DistanceUnit.Miles;
+        Check(restored.Options.Unit == DistanceUnit.Kilometers && miles.FromKm(4000) == 2485 &&
+            miles.TryRead("186",300,out var same) && same == 300 &&
+            miles.TryRead("100",300,out var changed) && changed == 161 &&
+            miles.TryRead("0",300,out var zeroKm) && zeroKm == 0 && !miles.TryRead("12428",300,out _) &&
+            (distance with { Unit=miles }).DistanceReason.Contains("186 mi"),"distance units and threshold conversion");
         var presets = restored with { Station=restored.Station with { Watch=[] } };
         var firstRun = presets.WithExamples();
         var list = DXAdvisor.WatchEntries.From(firstRun);
@@ -139,7 +278,7 @@ static class Checks
             "editable watchlist, rare examples and persistent removal");
         CheckSources(s,psk,now,Check);
         CheckPacing(s,now,Check);
-        var off = new Sources(false,false,false,false,false,false,false);
+        var off = new Sources(false,false,false,false,false,false,false,false,false);
         Check(new Feeds().Read(scope,"missing",prefs with { Sources=off }).GetAwaiter().GetResult().Count == 0,
             "all HTTP and local sources off");
     }
@@ -168,7 +307,7 @@ static class Checks
         var clock = new ManualTime(now);
         var fake = new ResponseQueue();
         var input = new Feeds(fake,clock);
-        var prefs = new Preferences { Sources=new(false,true,false,false,false,false,false) };
+        var prefs = new Preferences { Sources=new(false,true,false,false,false,false,false,false,false) };
         var s = station with { Call="",Watch=[] };
         Feed Fetch() => input.Read(s,null,prefs).GetAwaiter().GetResult().Single();
         HttpResponseMessage Reply(string value) => new(System.Net.HttpStatusCode.OK) { Content=new StringContent(value) };
@@ -230,7 +369,7 @@ static class Checks
     {
         var clock = new ManualTime(now);
         var fake = new ResponseQueue();
-        var prefs = new Preferences { Sources=new(false,true,false,false,false,false,false) };
+        var prefs = new Preferences { Sources=new(false,true,false,false,false,false,false,false,false) };
         var s = station with { Call="PA0EX", Watch=["K1ABC","G4ABC","W1RX","VE3DX"] };
         HttpResponseMessage Reply(string text) => new(System.Net.HttpStatusCode.OK) { Content=new StringContent(text) };
         HttpResponseMessage Psk() => Reply("<receptionReports/>");
@@ -240,9 +379,9 @@ static class Checks
         var polls=new Feeds(fake,clock);
         for (int i=0;i<6;i++) fake.Responses.Enqueue(Psk);
         var start=Scan(polls,s,prefs);
-        check(start.Count==5 && fake.Requests.Count==1 && start.Skip(1).All(f=>f.Status=="Queued" &&
+        check(start.Count==3 && fake.Requests.Count==1 && start.Skip(1).All(f=>f.Status=="Queued" &&
             !f.HealthAt(now).Warning && f.Checked==default) && start[1].NextCheck==now.AddMinutes(5),
-            "five lookups share one PSK snapshot slot");
+            "grid, station and fallback share one PSK snapshot slot");
         clock.Now=now.AddMinutes(5).AddTicks(-1);
         Scan(polls,s with { Grid="FN42", Watch=["4U1UN"] },prefs);
         check(fake.Requests.Count==1,"changing grid or watch targets cannot bypass cooldown");
@@ -252,9 +391,24 @@ static class Checks
             Task.WhenAll(polls.Read(s,null,prefs),polls.Read(s,null,prefs)).GetAwaiter().GetResult();
             check(fake.Requests.Count==slot+1,"one snapshot even with concurrent scans at minute "+slot*5);
         }
-        check(fake.Requests.Take(5).Distinct().Count()==5 && fake.Requests[0]==fake.Requests[5] &&
-            fake.Requests[1].Query.Contains(s.Call) && fake.Requests[2].Query.Contains("K1ABC"),
-            "grid, station and three targets rotate without starvation");
+        check(fake.Requests[0]==fake.Requests[3] && fake.Requests[1]==fake.Requests[4] &&
+            fake.Requests[1].Query.Contains(s.Call) && fake.Requests[2].Query.Contains("K1ABC") &&
+            fake.Requests[5].Query.Contains("G4ABC"),"fallback calls share one turn without starving grid and station");
+
+        var streamClock = new ManualTime(now);
+        var history = new ResponseQueue();
+        var source = new Feeds(history,streamClock);
+        var streaming = prefs with { Sources=prefs.Sources with { Live=true } };
+        for (int slot=0;slot<18;slot++)
+        {
+            streamClock.Now=now.AddMinutes(slot*5);
+            history.Responses.Enqueue(Psk);
+            source.Read(s,null,streaming,slot<4 || slot>=16).GetAwaiter().GetResult();
+        }
+        check(history.Requests.Count==18 && history.Requests.Take(4).Distinct().Count()==2 &&
+            history.Requests.Take(4).Concat(history.Requests.Skip(16)).All(r => !r.Query.Contains("senderCallsign")) &&
+            s.Watch.All(call => history.Requests.Any(r => r.Query.Contains(call))),
+            "live stream suppresses target polling, outage rotates all calls, recovery restores normal cadence");
 
         var location = Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString()+".psk-next");
         try
@@ -275,7 +429,7 @@ static class Checks
         }
         finally { File.Delete(location); }
 
-        var rbn=prefs with { Sources=new(false,false,false,false,true,false,false) };
+        var rbn=prefs with { Sources=new(false,false,false,false,true,false,false,false,false) };
         var other=new Feeds(fake,clock);
         fake.Responses.Enqueue(()=>
         {
@@ -287,7 +441,7 @@ static class Checks
         check(r.Count==2 && r.All(f=>f.NextCheck==clock.Now.AddSeconds(450)) &&
             fake.Requests.Count==9,"RBN custom pause blocks the next call on the same host");
 
-        var weather=prefs with { Sources=new(false,false,false,true,false,false,false) };
+        var weather=prefs with { Sources=new(false,false,false,true,false,false,false,false,false) };
         fake.Responses.Enqueue(()=>
         {
             var response=Reply($$"""[{"time_tag":"{{clock.Now:O}}","Kp":3}]""");
@@ -303,7 +457,37 @@ static class Checks
         check(fake.IfNoneMatch=="\"kp\"" && same.Observed==kp.Observed && same.LastSuccess==clock.Now,
             "conditional request preserves original observation time");
 
-        var wspr=prefs with { Sources=new(false,false,true,false,false,false,false) };
+        var kpClock = new ManualTime(DateTimeOffset.Parse("2026-12-31T14:00:00Z"));
+        var kpHttp = new ResponseQueue();
+        var solar = new Feeds(kpHttp,kpClock);
+        Feed ReadWeather() => Scan(solar,s,weather).Single();
+        kpHttp.Responses.Enqueue(()=>Reply("""[{"time_tag":"2026-12-31T09:00:00","Kp":3.67},{"time_tag":"2026-12-31T12:00:00","Kp":null},{"time_tag":"2027-01-01T00:00:00","Kp":7}]"""));
+        var utc = ReadWeather();
+        check(utc.Observed==kpClock.Now.AddHours(-5) && utc.Kp==3.67 && kpHttp.Requests.Count==1,
+            "NOAA timestamps are UTC, malformed and future rows do not mask a valid reading");
+        kpClock.Now=kpClock.Now.AddHours(2);
+        kpHttp.Responses.Enqueue(()=>Reply("""[{"time_tag":"2026-12-31T09:00:00","Kp":3.67}]"""));
+        kpHttp.Responses.Enqueue(()=>Reply("""[{"time_tag":"2026-12-31T15:59:00","kp_index":3,"estimated_kp":2.67}]"""));
+        var estimate = ReadWeather();
+        check(estimate.Kp==2.67 && estimate.Detail.Contains("Stale") && kpHttp.Requests.Count==3,
+            "stale three-hour Kp uses NOAA one-minute estimate");
+        kpClock.Now=kpClock.Now.AddMinutes(10);
+        kpHttp.Responses.Enqueue(()=>throw new HttpRequestException(HttpRequestError.NameResolutionError));
+        kpHttp.Responses.Enqueue(()=>Reply("""{"observed_utc":"2026-12-31T16:00:00Z","current":{"kindex":{"value":4.33}},"outlook_27day":[{"kp":8}]}"""));
+        var mirror = ReadWeather();
+        check(mirror.Name=="W5MMW" && mirror.Kp==4.33 && mirror.Observed==kpClock.Now.AddMinutes(-10) &&
+            kpHttp.Requests.Last().AbsoluteUri=="https://solar.w5mmw.net/solar.json" && ReadWeather()==mirror && kpHttp.Requests.Count==5,
+            "NOAA DNS failure uses cached W5MMW snapshot without reading forecasts");
+        kpClock.Now=kpClock.Now.AddMinutes(10);
+        kpHttp.Responses.Enqueue(()=>Reply("""[{"time_tag":"2026-12-31T15:00:00","Kp":0}]"""));
+        check(ReadWeather() is { Name:"NOAA",Kp:0 } && kpHttp.Requests.Count==6,"primary Kp automatically recovers, including quiet zero");
+        kpClock.Now=kpClock.Now.AddHours(7);
+        kpHttp.Responses.Enqueue(()=>Reply("[]"));
+        kpHttp.Responses.Enqueue(()=>Reply("not JSON"));
+        kpHttp.Responses.Enqueue(()=>Reply("""{"observed_utc":"2026-12-31T16:00:00Z","current":{"kindex":{"value":4.33}}}"""));
+        check(ReadWeather().CurrentKp(kpClock.Now)==null && kpHttp.Requests.Count==9,"expired backups never affect Kp scoring");
+
+        var wspr=prefs with { Sources=new(false,false,true,false,false,false,false,false,false) };
         fake.Responses.Enqueue(()=>Reply("""{"data":[]}"""));
         Scan(other,s with { Bands=["20m","70cm"] },wspr);
         var query=Uri.UnescapeDataString(fake.Requests.Last().Query);
@@ -316,7 +500,18 @@ static class Checks
         var previous=Scan(other,s with { Bands=["20m","70cm"] },wspr).Single();
         check(previous.NextCheck==clock.Now.AddMinutes(5) && fake.Responses.Count==0,
             "returning to an expired WSPR URL still respects the latest service slot");
-        var events=prefs with { Sources=new(false,false,false,false,false,false,true) };
+        var parks=prefs with { Sources=prefs.Sources with { Psk=false,Pota=true } };
+        fake.Responses.Enqueue(()=>Reply("[]"));
+        fake.Responses.Enqueue(()=>Reply("[]"));
+        var pota=Scan(other,s,parks);
+        check(pota[0].Name=="POTA" && pota[0].NextCheck==clock.Now.AddMinutes(1) && pota[1].NextCheck==clock.Now.AddMinutes(15) &&
+            fake.Requests.Last().Host=="api.pota.app" && Scan(other,s,parks).SequenceEqual(pota),"POTA polling and cache");
+        var dx=prefs with { Sources=prefs.Sources with { Psk=false,Cluster=true } };
+        fake.Responses.Enqueue(()=>Reply("""{"spots":[]}"""));
+        var cluster=Scan(other,s,dx).Single();
+        check(cluster.Name=="DX Cluster" && cluster.NextCheck==clock.Now.AddMinutes(2) &&
+            fake.Requests.Last().Host=="api.g7vrd.co.uk" && Scan(other,s,dx).Single()==cluster,"DX Cluster polling and cache");
+        var events=prefs with { Sources=new(false,false,false,false,false,false,true,false,false) };
         fake.Responses.Enqueue(()=>Reply("BEGIN:VCALENDAR\nEND:VCALENDAR"));
         var calendar=Scan(other,s,events).Single();
         check(calendar.NextCheck==clock.Now.AddDays(1) && calendar.CalendarValid(clock.Now.AddHours(25)) &&

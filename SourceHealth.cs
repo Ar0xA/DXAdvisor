@@ -1,5 +1,5 @@
 record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status = "OK", double? Kp = null,
-    List<Expedition>? Calendar = null)
+    List<Expedition>? Calendar = null, List<Activation>? Schedule = null)
 {
     public DateTimeOffset? LastSuccess { get; init; }
     public DateTimeOffset? Observed { get; init; }
@@ -26,14 +26,20 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
         {
             if (spot.Time > now.AddMinutes(1)) { future++; continue; }
             if (!latest.HasValue || spot.Time > latest) latest = spot.Time;
-            if (Recent(spot.Time,now)) valid++;
+            if (spot.Recent(now)) valid++;
         }
 
         string state = Status;
         string message = Detail;
         bool warning = Status != "OK" && Status != "Connecting" && Status != "Queued";
         var usable = valid > 0;
-        if (Calendar != null)
+        if (Schedule != null)
+        {
+            usable = success >= now.AddHours(-1);
+            message += usable ? $"  {Schedule.Count} scheduled activations." : "  Schedule over an hour old.";
+            if (!usable && !warning) state = "Stale";
+        }
+        else if (Calendar != null)
         {
             usable = CalendarValid(now);
             message += usable ? $"  {Expedition.ActiveCalls([this],now).Length} scheduled calls today." : "  Calendar over 36 h old. Matching paused.";
@@ -59,7 +65,7 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
         if (warning && usable) message += "  Using cached data.";
         if (warning && !usable && success != null && latest < now.AddMinutes(-30) && Kp == null) message += "  Cached reports expired.";
         if (state == "Quiet") message += "  Connected, no recent packets.";
-        if (state == "Stale" && Calendar == null && Kp == null) message += "  No reports within 30 min.";
+        if (state == "Stale" && Schedule == null && Calendar == null && Kp == null) message += "  No reports within 30 min.";
         if (state == "OK" && (Skipped > 0 || future > 0)) state = "Partial";
         if (state == "OK" && NextCheck != null && NextCheck < now.AddMinutes(-2)) state = "Overdue";
         warning |= state is "Stale" or "Quiet" or "Partial" or "Clock error" or "Overdue";

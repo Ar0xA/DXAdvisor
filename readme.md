@@ -1,19 +1,21 @@
-# DX Advisor 0.2b
+# DX Advisor 0.3b
 
 DX Advisor is a small C# and Avalonia desktop app for amateur radio operators. Enter your Maidenhead locator and it ranks your chosen bands by recent activity around you. You can compare bands while your radio listens on just one.
 
 ## Get started
 
-Download the [Windows or Linux x64 build](https://github.com/Ar0xA/DXAdvisor/releases/tag/0.2b). Both packages include .NET 8.
+Download the [Windows or Linux x64 build](https://github.com/Ar0xA/DXAdvisor/releases). Both packages include .NET 8.
 
 - **Windows** — Extract the ZIP and open `DXAdvisor.exe`.
 - **Linux** — Extract the tarball and run `./DXAdvisor` from the extracted directory. The desktop needs X11 or XWayland and the usual font and X11 libraries.
 
-Choose **Try sample** for a simulated dashboard. For live monitoring, enter a four- or six-character grid, select your bands and modes, and choose **Start monitoring**. Add your callsign to see who reports your signal. Select the WSJT-X `ALL.TXT` log to include your local decodes. A blank path enables automatic detection.
+**Station & Bands** opens in a separate dialog on first launch. Reopen it from the dashboard to change settings. In **Station & Bands**, **Options** and **Watchlist**, closing the dialog with **X** or **Alt+F4** works like Save. Use **Cancel** or **Esc** to discard changes. Choose **Try sample** for a simulated dashboard. For live monitoring, enter a four- or six-character grid, select your bands and modes, and choose **Start monitoring**. Add your callsign to see who reports your signal. Select the WSJT-X `ALL.TXT` log to include your local decodes. A blank path enables automatic detection.
+
+DX Advisor checks GitHub for newer releases (including betas) at startup and once a day while open. **Update now** opens the release page in your browser so you can download the new build. **Skip this version** hides the notice for that release only.
 
 ## Reading the dashboard
 
-The highest-ranked band appears at the top with its busiest reported mode. Area activity contributes up to 72 points, WSPR paths up to 20, and personal reports up to 8. Each remote call counts once per group and band. Newer observations carry more weight. A score measures relative evidence for propagation, not a probability of completing a contact.
+Each active band and mode is ranked separately. For example, 40m FT8 and 40m FT4 can both appear above 20m FT8. Hover over a row for report counts by source, the most recent station pair and frequency. Modes inferred only from a matching POTA frequency are excluded from ranking. Area activity contributes up to 72 points, WSPR paths up to 20, and personal reports up to 8. Area and personal calls count once per group, band and mode. Regional WSPR counts support every active mode on that band, or appear as a beacon-only row if there is no other activity. Newer observations carry more weight. A score measures relative evidence for propagation, not a probability of completing a contact.
 
 **Spot alerts** shows the reporting receiver and grid when available. Distance alerts compare the reported path with your band limit. A distant 2m or 70cm spot describes a recent path. One report cannot predict the next opening.
 
@@ -21,7 +23,7 @@ Drag a dotted handle to swap cards. Drag a divider to resize. Use **Options → 
 
 ## Watch a station
 
-Open **Watchlist** on the dashboard and enter calls or prefixes. For example, each of these lines is a separate entry.
+Open **Watchlist** on the dashboard or **Options → Watchlist → Edit watchlist** to enter calls or prefixes. Changes in Options take effect when you save options. **Station & Bands** keeps your watchlist unchanged. For example, each of these lines is a separate entry.
 
 ```text
 K1ABC
@@ -30,9 +32,19 @@ K1ABC
 DP0GVN | Antarctica
 ```
 
-A label after `|` marks a Rare station. Exact calls get live worldwide monitoring through PSK Reporter. Prefixes match reports received by the app. **DXpedition alerts** watches calls from the current calendar and requires a recent matching report.
+A label after `|` marks a Rare station. Exact calls get live worldwide monitoring through PSK Reporter. Prefixes match reports received by the app. **DXpedition alerts** watches calls from the current calendar and requires a recent matching report. By default, DXpedition spots in **Spot alerts** follow **Options → Notifications → Who heard the station?** Enable **Options → DXpeditions → Always show DXpedition spots** to show reports from all receivers without changing pop-up notifications.
 
-Under **Options → Pop-ups**, choose which spots qualify, set quiet hours, and control repeat intervals and keyboard focus. **My own grid** uses the receiver’s four-character square. **Nearby** uses a radius around your locator. Both accept your own decodes. **Options → Distances** sets thresholds per band in kilometres. Use `0` to disable a band’s distance trigger.
+Enable **Options → Notifications → Possible special events** to spot anniversary-style calls such as `PA100RADIO`, `DL75DARC` and `GB80VE` in incoming reports. These are marked **EVENT?**, not confirmed events. The heuristic is off by default, respects receiver and continent filters and does not add PSK requests. US 1×1 detection remains separate.
+
+**Parks on the Air (POTA)** spots show the park reference and follow **Options → Notifications → Who heard the station?** The park grid is not the receiver grid. For **My own grid** or **Nearby**, DX Advisor needs a matching reception report (activator, band and mode) or your own decode. Enable **Always spot alert POTA** under **Notifications** to include worldwide listings on the dashboard only. The separate **POTA spots** checkbox controls desktop notifications.
+
+Local WSJT-X `CQ POTA` messages appear even when the park is unknown. A current schedule can identify the park for a matching report, marked **scheduled**; the schedule alone never triggers an alert. Park listings expire at the earlier of the POTA expiration and the normal 30-minute limit. Self-reported QRT listings are ignored.
+
+**DX Cluster** reads G7VRD spots, including CW and SSB and park references in comments. If no mode is given, DX Advisor checks the comment and then the same activator’s POTA frequency (within 1 kHz). Unresolved modes are excluded. For missing receiver grids, only a single unambiguous grid from recent PSK Reporter observations of the same receiver is used. Unknown receivers do not qualify for local alerts. Both sources can be disabled under **Options → Sources**.
+
+Under **Options → Notifications → Hide stations from**, check any continents to hide them from both Spot alerts and desktop notifications. **Show all** clears these filters. They take precedence over worldwide POTA and DXpedition display and leave band scores and personal reception lists unchanged. The app estimates the station’s continent offline from its reported grid using a one-degree land mask derived from [Natural Earth](https://www.naturalearthdata.com/) (public domain), falling back to amateur radio callsign prefixes. Estimates can be imperfect near borders and for portable or unusual callsigns. Unidentified stations remain visible.
+
+Under **Options → Notifications**, choose which spots qualify, set quiet hours, and control repeat intervals. Spot pop-ups are passive: they do not request focus or intercept clicks. If passive desktop windows are unavailable, alerts appear inside DX Advisor instead. **My own grid** uses the receiver’s four-character square. **Nearby** uses a radius around your locator. Both accept your own decodes. **Options → Distances** sets thresholds per band in kilometres. Use `0` to disable a band’s distance trigger.
 
 ## Sources and privacy
 
@@ -41,12 +53,14 @@ Open **Sources & scoring** or **Check sources** to see last checks, successful r
 - [PSK Reporter](https://pskreporter.info/) by Philip Gladstone supplies recent decodes. Tom Fanning M0LTE provides the [live stream](https://mqtt.pskreporter.info/). The app uses your grid and selected calls for queries and subscriptions.
 - [WSPR.live](https://wspr.live/) provides beacon paths for your grid. PSK Reporter can also supply WSPR reports.
 - The [Reverse Beacon Network](https://www.reversebeacon.net/) via [Carrier Wave](https://carrierwave.app/) supplies a recent sample and reports for your callsign.
-- [NOAA SWPC](https://www.swpc.noaa.gov/products/planetary-k-index) supplies the planetary Kp index. [HamDXMap](https://hamdxmap.com/en/expeditions/calendar) supplies the DXpedition calendar.
+- [NOAA SWPC](https://www.swpc.noaa.gov/products/planetary-k-index) supplies the three-hour planetary Kp index. If that feed is stale or invalid, DX Advisor tries [NOAA’s one-minute estimate](https://services.swpc.noaa.gov/json/planetary_k_index_1m.json). If NOAA is unreachable, [W5MMW](https://solar.w5mmw.net/) provides a separate copy of NOAA data. W5MMW reports the overall snapshot time, not the exact Kp interval. Hover over Kp to see the source and timestamp. The **Planetary Kp** switch controls all three feeds. [HamDXMap](https://hamdxmap.com/en/expeditions/calendar) supplies the DXpedition calendar.
 - WSJT-X decodes are read locally. Your preferences, watchlist, and card layout are stored in `DXAdvisor/station.json` under your local application data directory.
 
 ## Polling and rate limits
 
-PSK Reporter history uses **one request across the entire app every five minutes**. The first lookup checks your grid. Your station and up to three exact watchlist or Rare calls then take turns with the grid. With all five lookups active, each gets a turn about every 25 minutes. The shared timer survives restarts. The live MQTT connection continues independently.
+PSK Reporter history uses **at most one request every five minutes**. With healthy live reception, history alternates between the grid and your station (about ten minutes per lookup, or five for the grid alone). If live monitoring is disabled, disconnected or quiet for three minutes, a third turn rotates through eligible exact targets, one per turn. With both grid and station enabled, four targets therefore take about an hour to cycle through. This is limited fallback coverage, not a complete replay. Service throttling can extend these intervals. The shared timer survives restarts.
+
+Live monitoring uses a single MQTT connection. Changes to the watchlist, receiver scope or active DXpeditions update the topic filters without clearing live reports. Active DXpeditions get worldwide subscriptions only for **Anywhere** or **Always show DXpedition spots**, unless separately watched. Prefixes and POTA matching use incoming reports rather than additional callsign subscriptions.
 
 | Service | Normal interval | Why |
 | --- | --- | --- |
@@ -54,7 +68,9 @@ PSK Reporter history uses **one request across the entire app every five minutes
 | [PSK Reporter live](https://mqtt.pskreporter.info/) | Continuous | One filtered stream, 60-second keepalive, reconnect delays of 5 to 120 seconds |
 | [WSPR.live](https://wspr.live/) | 5 minutes | One time- and band-limited query for the grid |
 | [RBN via Carrier Wave](https://carrierwave.app/manual/developers/api/) | 1 minute for a sample, 3 minutes for your call | Service-wide pause on throttling |
-| [NOAA Kp](https://www.swpc.noaa.gov/products/planetary-k-index) | 10 minutes | A conservative interval for geomagnetic conditions |
+| Planetary Kp | 10 minutes per endpoint | NOAA first; backups only when needed |
+| [Parks on the Air](https://pota.app/) | 1 minute for spots, 15 minutes for schedules | No station details sent |
+| [G7VRD DX Cluster](https://api.g7vrd.co.uk/spots/recent) | 2 minutes | Last 30 minutes of cluster reports; no station details sent |
 | [DXpeditions](https://hamdxmap.com/en/expeditions/calendar) | Daily | Matches the calendar’s suggested sync period |
 | Local WSJT-X log | 1 minute | Reads the end of the file locally |
 

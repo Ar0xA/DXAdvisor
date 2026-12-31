@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-record BandRank(string Band, double Score, string? Mode, int Nearby, int Beacons, int Personal, int? Far, DateTimeOffset? Last);
+record BandRank(string Band, double Score, string? Mode, int Nearby, int Beacons, int Personal, int? Far, DateTimeOffset? Last, string Evidence);
 record Scan(IEnumerable<BandRank> Ranking, IEnumerable<PathReport> Alerts, IEnumerable<PathReport> Heard,
     IEnumerable<PathReport> Receivers, List<Feed> Sources, double? Kp, DateTimeOffset Now);
 
@@ -15,24 +15,30 @@ record Selection(string Grid, string Call, string[] Bands, string[] Modes, strin
 }
 
 record Spot(DateTimeOffset Time, double MHz, string Mode, string Tx, string Rx,
-            string TxGrid = "", string RxGrid = "", int? Snr = null, string Source = "PSK Reporter");
+            string TxGrid = "", string RxGrid = "", int? Snr = null, string Source = "PSK Reporter", string? Park = null,
+            DateTimeOffset? Expires = null, bool CqPota = false, string ParkGrid = "", bool InferredMode = false)
+{
+    public bool Recent(DateTimeOffset now) => Feed.Recent(Time,now) && (Expires == null || now < Expires);
+}
 record PathReport(Spot Spot, string Band, string Station, string Direction, int? Km, bool Watch, bool Dx, bool VhfDistance,
-    string? RareLabel, string? Destination, bool SpecialEvent, int MinimumKm, int? PathKm)
+    string? RareLabel, string? Destination, bool SpecialEvent, int MinimumKm, int? PathKm, DistanceUnit Unit, string? Park)
 {
     public bool Rare => RareLabel != null;
     public bool Expedition => Destination != null;
-    public bool Target => Watch || Rare || Expedition || SpecialEvent;
+    public bool PossibleEvent { get; init; }
+    public bool Target => Watch || Rare || Expedition || Park != null || SpecialEvent || PossibleEvent;
     public string AlertCall => Target ? Spot.Tx : Station;
-    public string Tag => Rare ? "RARE" : Expedition ? "DXPED" : SpecialEvent ? "1×1" : Watch ? "WATCH" : VhfDistance ? "DIST" : "DX";
-    public string Caption => string.Join(" · ", new[] { RareLabel, Destination, SpecialEvent ? "US special event" : null }
+    public string Tag => Rare ? "RARE" : Expedition ? "DXPED" : Park != null ? "POTA" : SpecialEvent ? "1×1" : Watch ? "WATCH" : PossibleEvent ? "EVENT?" : VhfDistance ? "DIST" : "DX";
+    public string Caption => string.Join(" · ", new[] { RareLabel, Destination, Park == null ? null : "POTA · "+Park, SpecialEvent ? "US special event" : PossibleEvent ? "Possible special event" : null }
         .Where(x => !string.IsNullOrWhiteSpace(x)));
     public string Message => !Target && AlertCall == Spot.Rx
         ? $"{Spot.Tx} heard by {Spot.Rx} on {Band} {Spot.Mode}" : $"{AlertCall} active on {Band} {Spot.Mode}";
-    public string DistanceReason => $"{(VhfDistance ? "Distance" : "DX")} · {PathKm:N0} km ≥ {MinimumKm:N0} km";
+    public string DistanceReason => $"{(VhfDistance ? "Distance" : "DX")} · {Unit.Format(PathKm)} ≥ {Unit.Format(MinimumKm)}";
     public string Observer
     {
         get
         {
+            if (Spot.Source == "POTA") return "POTA listing · receiver unknown";
             if (Spot.Source == "WSJT-X") return "Your WSJT-X log";
             var receiver = Spot.Rx.Length == 0 ? "Unknown receiver" : Spot.Rx;
             var grid = Radio.Position(Spot.RxGrid) == null ? "grid unknown" : Spot.RxGrid;
@@ -75,6 +81,7 @@ static class Radio
         var band = s.Bands.FirstOrDefault(b => p.MHz >= Bands[b].Low && p.MHz <= Bands[b].High);
         if (band == null || p.Tx == "") return null;
         bool sent = s.Call != "" && p.Tx == s.Call;
+        if (sent && p.Source == "POTA") return null;
         bool heard = p.Source == "WSJT-X" || (s.Call != "" && p.Rx == s.Call);
         var tx = Distance(s.Grid,p.TxGrid);
         var rx = Distance(s.Grid,p.RxGrid);
@@ -89,8 +96,11 @@ static class Radio
             nearReceiver ? "Nearby RX" : tx <= 180 ? "Nearby TX" : "Global";
         var rare = sent ? null : interests.RareLabel(p.Tx);
         var destination = sent ? null : interests.Destination(p.Tx);
+        var park = sent ? null : interests.Park(p,band);
         var special = !sent && Interests.Special(p.Tx);
-        if (direction == "Global" && !watch && rare == null && destination == null && !special) return null;
+        var possible = rules.PossibleEvents && !sent && !watch && rare == null && destination == null && park == null &&
+            Interests.PossibleEvent(p.Tx);
+        if (direction == "Global" && !watch && rare == null && destination == null && park == null && !special && !possible) return null;
         bool selected = s.Modes.Contains(p.Mode);
         if (!selected && p.Mode != "WSPR") return null;
         var minimum = interests.Options.Minimum(band,s.Dx);
@@ -99,48 +109,92 @@ static class Radio
         bool vhf = band is "2m" or "70cm";
         return new(p,band,station,direction,km,selected && watch,
             distant && !vhf && !outward, distant && vhf,
-            rare, destination, special, minimum, pathKm);
+            rare, destination, special, minimum, pathKm, interests.Options.Unit, park) { PossibleEvent=possible };
+    }
+
+    // A cluster spot can lack a mode or locator. Use only recent, unambiguous evidence.
+    static IEnumerable<Spot> ResolveCluster(List<Feed> feeds,DateTimeOffset now)
+    {
+        var reports = feeds.SelectMany(f => f.Spots).Where(p => p.Recent(now));
+        if (!feeds.Any(f => f.Name == "DX Cluster")) return reports;
+        var grids = reports.Where(p => p.Source == "PSK Reporter" && p.Rx != "" && p.RxGrid != "")
+            .GroupBy(p => p.Rx).ToDictionary(g => g.Key,g => g.Select(p => p.RxGrid).Distinct().Take(2).ToArray());
+        var listings = reports.Where(p => p.Source == "POTA").ToLookup(p => p.Tx);
+        return reports.Select(p =>
+        {
+            if (p.Source != "DX Cluster") return p;
+            if (p.RxGrid == "" && grids.TryGetValue(p.Rx,out var locations) && locations.Length == 1 && Position(locations[0]) != null)
+                p = p with { RxGrid=locations[0] };
+            if (p.Mode == "")
+            {
+                var modes = listings[p.Tx].Where(a => Math.Abs(a.MHz-p.MHz) <= 0.001 &&
+                    (p.Park == null || a.Park?.Split(' ')[0] == p.Park)).Select(a => a.Mode).Distinct().Take(2).ToArray();
+                if (modes.Length == 1) p = p with { Mode=modes[0], InferredMode=true };
+            }
+            return p;
+        });
+    }
+
+    static IEnumerable<BandRank> RankModes(string band,IEnumerable<PathReport> reports,DateTimeOffset now,double? kp)
+    {
+        double Weight(PathReport p) => Math.Pow(.5,(now-p.Spot.Time).TotalMinutes/12) *
+            (p.Km >= (Bands[band].Low >= 50 ? 300 : 1500) ? 1.25 : 1);
+        // Repeated decodes and large receiver networks count once per remote call per mode.
+        (int Count,double Strength) Measure(IEnumerable<PathReport> rows)
+        {
+            var calls = rows.GroupBy(p => p.Station).Select(g => g.Max(Weight)).ToArray();
+            return (calls.Length,calls.Sum());
+        }
+
+        var modes = reports.ToLookup(p => p.Spot.Mode);
+        if (modes.Count == 0)
+        {
+            yield return new(band,0,null,0,0,0,null,null,"");
+            yield break;
+        }
+        // Beacons support all active modes on the band but cannot create a mode or update its timestamp.
+        var beacons = Measure(modes["WSPR"].Where(p => p.Direction.StartsWith("Nearby")));
+        foreach (var rows in modes)
+        {
+            if (rows.Key == "WSPR" && modes.Count > 1) continue;
+            var area = Measure(rows.Where(p => p.Spot.Mode != "WSPR" && p.Direction.StartsWith("Nearby")));
+            var own = Measure(rows.Where(p => p.Direction is "I heard" or "Heard me"));
+            var score = 72*(1-Math.Exp(-area.Strength/10)) +
+                        20*(1-Math.Exp(-beacons.Strength/5)) +
+                        8*(1-Math.Exp(-own.Strength/4));
+            if (kp >= 5 && Bands[band].Low < 30) score *= .9;
+            var sources = string.Join(", ",rows.GroupBy(p => p.Spot.Source).Select(g => $"{g.Key}: {g.Count()}"));
+            var latest = rows.First().Spot;
+            var evidence = $"{band} {rows.Key} reports · {sources}\nLatest: {latest.Tx} → {latest.Rx} · {latest.MHz:0.000##} MHz";
+            yield return new(band,Math.Round(score,2),rows.Key,area.Count,beacons.Count,own.Count,
+                rows.Max(p => p.Km),latest.Time,evidence);
+        }
     }
 
     public static Scan Analyze(Selection s, List<Feed> feeds, DateTimeOffset now, Preferences? preferences = null)
     {
         var interests = new Interests(preferences ?? new(),feeds,now);
-        var paths = feeds.SelectMany(f => f.Spots)
-            .Where(p => Feed.Recent(p.Time,now))
-            .OrderByDescending(p => p.Time)
+        var paths = ResolveCluster(feeds,now)
+            .OrderByDescending(p => p.Time).ThenBy(p => p.InferredMode)
             .DistinctBy(p => (p.Tx,p.Rx,p.Mode,p.Time.ToUnixTimeSeconds(),Math.Round(p.MHz,3)))
             .Select(p => Classify(s,p,interests)).OfType<PathReport>().ToList();
         var kp = feeds.Select(f => f.CurrentKp(now)).FirstOrDefault(k => k.HasValue);
-        var ranking = s.Bands.Select(band =>
-        {
-            var rows = paths.Where(p => p.Band == band && p.Direction != "Global").ToList();
-            var regional = rows.Where(p => p.Direction.StartsWith("Nearby")).ToList();
-            var activity = regional.Where(p => p.Spot.Mode != "WSPR").ToList();
-            var beacons = regional.Where(p => p.Spot.Mode == "WSPR").ToList();
-            var own = rows.Where(p => p.Direction is "I heard" or "Heard me").ToList();
-            double Weight(PathReport p) => Math.Pow(.5,(now-p.Spot.Time).TotalMinutes/12) *
-                (p.Km >= (Bands[band].Low >= 50 ? 300 : 1500) ? 1.25 : 1);
-            // Repeated decodes and large receiver networks count once per remote call.
-            double Strength(List<PathReport> items) => items.GroupBy(p => p.Station)
-                .Sum(g => g.Max(Weight));
-            var score = 72*(1-Math.Exp(-Strength(activity)/10)) +
-                        20*(1-Math.Exp(-Strength(beacons)/5)) +
-                        8*(1-Math.Exp(-Strength(own)/4));
-            if (kp >= 5 && Bands[band].Low < 30) score *= .9;
-            var best = activity.GroupBy(p => p.Spot.Mode).OrderByDescending(g => Strength(g.ToList())).FirstOrDefault()?.Key;
-            return new BandRank(band, Math.Round(score,2), best ?? (beacons.Count > 0 ? "WSPR" : own.FirstOrDefault()?.Spot.Mode),
-                activity.Select(p => p.Station).Distinct().Count(),
-                beacons.Select(p => p.Station).Distinct().Count(),
-                own.Select(p => p.Station).Distinct().Count(), rows.Max(p => p.Km),
-                rows.FirstOrDefault()?.Spot.Time);
-        }).OrderByDescending(x => x.Score).ToArray();
+        var byBand = paths.Where(p => p.Direction != "Global" && !p.Spot.InferredMode).ToLookup(p => p.Band);
+        var ranking = s.Bands.SelectMany(band => RankModes(band,byBand[band],now,kp))
+            .OrderByDescending(x => x.Score).ThenByDescending(x => x.Last).ToArray();
         var visible = paths.Where(p => s.Modes.Contains(p.Spot.Mode)).ToList();
         var rules = interests.Options.Popups;
         var alerts = visible.Where(p => p.Target || p.Dx || p.VhfDistance)
+            .Where(p => (!p.Expedition && p.Park == null && !p.PossibleEvent) || rules.AllowsReceiver(p,s.Grid) ||
+                (p.Expedition && interests.Options.AlwaysShowExpeditionSpots) ||
+                (p.Park != null && interests.Options.AlwaysShowPotaSpots))
             .OrderByDescending(p => rules.AllowsReceiver(p,s.Grid))
             .ThenByDescending(p => rules.Reason(p) != null)
+            .ThenByDescending(p => p.Spot.Source != "POTA")
             .ThenByDescending(p => p.Dx || p.VhfDistance)
-            .DistinctBy(p => (p.AlertCall,p.Band,p.Spot.Mode)).OrderByDescending(p => p.Rare)
+            .DistinctBy(p => (p.AlertCall,p.Band,p.Spot.Mode))
+            .Where(p => !Continents.Hidden(p,interests.Options.HiddenContinents))
+            .OrderByDescending(p => p.Rare)
             .ThenByDescending(p => p.Watch).ThenByDescending(p => p.Expedition).ThenByDescending(p => p.SpecialEvent)
             .ThenByDescending(p => p.VhfDistance).ToArray();
         return new Scan(ranking, alerts, visible.Where(p => p.Direction == "I heard").DistinctBy(p => (p.Station,p.Band,p.Spot.Mode)),

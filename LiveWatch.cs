@@ -10,6 +10,12 @@ sealed class LiveWatch
     DateTimeOffset attempt = DateTimeOffset.UtcNow;
     DateTimeOffset? received, retry, latest;
     int malformed;
+    // Published sets are never mutated. Only the listener changes broker subscriptions.
+    volatile HashSet<string> desired = [];
+    public bool Healthy
+    {
+        get { lock (history) return status == "OK" && (received ?? attempt) >= DateTimeOffset.UtcNow.AddMinutes(-3); }
+    }
     public void Stop() => lifetime.Cancel();
 
     public Feed Snapshot()
@@ -60,9 +66,8 @@ sealed class LiveWatch
         foreach (var item in candidates.OrderBy(c => c.Km).Take(31)) yield return item.Grid;
     }
 
-    public async Task Listen(Selection station, string[] targets, PopupRules rules)
+    public static HashSet<string> Topics(Selection station, string[] targets, PopupRules rules)
     {
-        var token = lifetime.Token;
         var grid = station.Grid[..4];
         var filters = new List<string> { $"+/+/+/+/{grid}/#" };
         foreach (var square in ReceiverGrids(station,rules)) filters.Add($"+/+/+/+/+/{square}/#");
@@ -73,15 +78,43 @@ sealed class LiveWatch
         }
         foreach (var call in targets)
             filters.Add("+/+/"+call.Replace('/','.')+"/#");
+        return filters.Select(filter => "pskr/filter/v2/"+filter).ToHashSet();
+    }
+
+    public void Update(Selection station,string[] targets,PopupRules rules)
+    {
+        var topics = Topics(station,targets,rules);
+        if (!desired.SetEquals(topics)) desired = topics;
+    }
+
+    static async Task ApplyChanges(IMqttClient client,HashSet<string> active,HashSet<string> next,CancellationToken token)
+    {
+        var added = next.Except(active).ToArray();
+        if (added.Length > 0)
+        {
+            var subscribe = new MqttClientSubscribeOptionsBuilder();
+            foreach (var topic in added) subscribe.WithTopicFilter(topic);
+            var result = await client.SubscribeAsync(subscribe.Build(),token);
+            if (result.Items.Any(x => (int)x.ResultCode >= 128)) throw new InvalidOperationException("Subscription failed");
+        }
+        var removed = active.Except(next).ToArray();
+        if (removed.Length > 0)
+        {
+            var unsubscribe = new MqttClientUnsubscribeOptionsBuilder();
+            foreach (var topic in removed) unsubscribe.WithTopicFilter(topic);
+            await client.UnsubscribeAsync(unsubscribe.Build(),token);
+        }
+    }
+
+    public async Task Listen()
+    {
+        var token = lifetime.Token;
         var options = new MqttClientOptionsBuilder()
             .WithClientId("DXAdvisor-"+Guid.NewGuid().ToString("N")[..12])
             .WithTcpServer("mqtt.pskreporter.info",1884)
             .WithTlsOptions(t => t.UseTls())
             .WithKeepAlivePeriod(TimeSpan.FromSeconds(60))
             .WithTimeout(TimeSpan.FromSeconds(12)).Build();
-        var subscriptions = new MqttClientSubscribeOptionsBuilder();
-        foreach (var filter in filters.Distinct())
-            subscriptions.WithTopicFilter("pskr/filter/v2/"+filter);
         int delay = 5;
         while (!token.IsCancellationRequested)
         {
@@ -114,8 +147,8 @@ sealed class LiveWatch
                     return Task.CompletedTask;
                 };
                 await client.ConnectAsync(options,token);
-                var result = await client.SubscribeAsync(subscriptions.Build(),token);
-                if (result.Items.Any(x => (int)x.ResultCode >= 128)) throw new InvalidOperationException("Subscription failed");
+                var active = desired;
+                await ApplyChanges(client,[],active,token);
                 lock (history)
                 {
                     status = "OK";
@@ -123,7 +156,16 @@ sealed class LiveWatch
                     reason = "";
                 }
                 var connected = DateTimeOffset.UtcNow;
-                while (client.IsConnected) await Task.Delay(2000,token);
+                while (client.IsConnected)
+                {
+                    var next = desired;
+                    if (next != active)
+                    {
+                        await ApplyChanges(client,active,next,token);
+                        active = next;
+                    }
+                    await Task.Delay(2000,token);
+                }
                 if (DateTimeOffset.UtcNow-connected >= TimeSpan.FromMinutes(1)) delay = 5;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }

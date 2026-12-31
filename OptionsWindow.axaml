@@ -39,12 +39,12 @@
       </Grid>
     </Border>
     <TabControl Grid.Row="1" Name="Tabs" Margin="18,2,18,8">
-      <TabItem Header="Pop-ups">
+      <TabItem Header="Notifications">
         <ScrollViewer>
           <StackPanel Spacing="8" Margin="6,8,24,12">
             <StackPanel Orientation="Horizontal" Spacing="36">
               <CheckBox Name="Master" Content="Show desktop pop-ups" FontWeight="SemiBold" FontSize="15"/>
-              <CheckBox Name="FocusPopup" Content="Give pop-ups keyboard focus"/>
+              <TextBlock Classes="field" Text="Pop-ups leave the keyboard and mouse with your active window."/>
             </StackPanel>
             <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" Margin="0,3">
               <StackPanel Spacing="5">
@@ -61,6 +61,12 @@
               </StackPanel>
               <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="help" Name="AreaHelp" Margin="0,6"/>
             </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="title" Text="Hide stations from" VerticalAlignment="Center"/>
+              <Button Grid.Column="1" Name="ShowAllContinents" Content="Show all"/>
+            </Grid>
+            <TextBlock Classes="help" Text="Checked continents are hidden from Spot alerts and desktop notifications. This filters the station, not the spotter. Unknown locations stay visible."/>
+            <Grid Name="ContinentFilters" ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto"/>
             <TextBlock Text="Notify me about" Classes="title"/>
             <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto">
               <CheckBox Name="Watch" Content="Watchlist"/>
@@ -69,8 +75,13 @@
               <CheckBox Grid.Row="1" Name="Events" Content="US 1×1 events"/>
               <CheckBox Grid.Row="1" Grid.Column="1" Name="Distance" Content="DX distance"/>
               <CheckBox Grid.Row="1" Grid.Column="2" Name="Vhf" Content="2m distance"/>
+              <CheckBox Grid.Row="2" Grid.Column="1" Name="PotaAlerts" Content="POTA spots"/>
+              <CheckBox Grid.Row="2" Grid.Column="2" Name="PossibleEvents" Content="Possible special events"
+                        ToolTip.Tip="Spot and notify on anniversary-style calls such as PA100RADIO. Pattern matches are not verified events."/>
               <CheckBox Grid.Row="2" Name="Uhf" Content="70cm distance"/>
             </Grid>
+            <CheckBox Name="AlwaysShowPotaSpots" Content="Always spot alert POTA"/>
+            <TextBlock Classes="help" Text="Show POTA spots from all receivers in Spot alerts, including listings without a receiver grid. Desktop notifications still follow “Who heard the station?”"/>
             <TextBlock Text="Timing" Classes="title"/>
             <Grid ColumnDefinitions="*,*,*">
               <StackPanel Spacing="4" Margin="0,0,12,0">
@@ -99,17 +110,27 @@
       <TabItem Header="Distances">
         <ScrollViewer>
           <StackPanel Margin="6,12,24,12" Spacing="9">
-            <TextBlock Classes="title" Text="Minimum path length by band"/>
-            <TextBlock Classes="help" Text="Enter kilometres. Use 0 to turn off distance alerts for that band. Other alert rules, including rare stations, still apply."/>
+            <Grid ColumnDefinitions="*,Auto,Auto">
+              <TextBlock Classes="title" VerticalAlignment="Center" Text="Minimum path length by band"/>
+              <TextBlock Grid.Column="1" Classes="field" Text="Units" Margin="0,0,8,0"/>
+              <ComboBox Grid.Column="2" Name="Units" Width="140">
+                <ComboBoxItem Content="Kilometers"/>
+                <ComboBoxItem Content="Miles"/>
+              </ComboBox>
+            </Grid>
+            <TextBlock Classes="help" Text="Use 0 to turn off distance alerts for that band. Other alert rules, including rare stations, still apply."/>
             <Grid ColumnDefinitions="*,*,*" Name="Limits" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"/>
             <TextBlock Classes="help" Text="2m and 70cm use both directions. Other bands use incoming paths. Distances are estimates between the reported grid centers. Missing locations cannot trigger distance alerts."/>
             <Button Name="ResetDistances" Content="Restore initial distances"/>
           </StackPanel>
         </ScrollViewer>
       </TabItem>
-      <TabItem Header="Rare stations">
+      <TabItem Header="Watchlist">
         <Grid Margin="6,12" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto">
-          <TextBlock Classes="title" Text="My rare stations"/>
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Classes="title" Text="My rare stations" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Name="EditWatchlist" Content="Edit watchlist…"/>
+          </Grid>
           <TextBlock Grid.Row="1" Classes="help" Margin="0,6,0,10"
             Text="Exact calls get worldwide PSK live coverage. A prefix such as 3Y0* matches spots received from your sources. Select a row to edit it."/>
           <Grid Grid.Row="2" ColumnDefinitions="156,*,Auto" Margin="0,0,0,10">
@@ -123,7 +144,7 @@
             <Button Grid.Column="1" Name="NewEntry" Content="Clear selection" Margin="0,0,8,0"/>
             <Button Grid.Column="2" Name="RemoveStation" Content="Remove"/>
           </Grid>
-          <TextBlock Grid.Row="5" Classes="help" Text="These labeled entries also appear in Watchlist on the dashboard. The calendar updates separately." Margin="0,10,0,0"/>
+          <TextBlock Grid.Row="5" Classes="help" Text="Edit watchlist includes regular calls, prefixes and rare stations. Save options to apply your changes." Margin="0,10,0,0"/>
         </Grid>
       </TabItem>
       <TabItem Header="Cards">
@@ -139,12 +160,14 @@
           <StackPanel Margin="6,12,24,12" Spacing="5">
             <TextBlock Classes="title" Text="Spot networks"/>
             <CheckBox Name="Live" Content="PSK Reporter live · station, grid and exact calls via MQTT"/>
-            <CheckBox Name="Psk" Content="PSK Reporter history · one query every 5 min, rotating through grid and calls"/>
+            <CheckBox Name="Psk" Content="PSK Reporter history · grid and station, with exact-call fallback if live is unavailable"/>
             <CheckBox Name="Wspr" Content="WSPR.live · beacon reports"/>
             <CheckBox Name="Rbn" Content="Reverse Beacon Network · my call and a sample of 500 recent spots"/>
+            <CheckBox Name="PotaSource" Content="Parks on the Air (POTA) · spots, schedule and CQ POTA detection"/>
+            <CheckBox Name="Cluster" Content="DX Cluster · G7VRD reports and park references"/>
             <CheckBox Name="Calendar" Content="HamDXMap · identify current DXpeditions"/>
             <TextBlock Classes="title" Text="Conditions and local data" Margin="0,10,0,0"/>
-            <CheckBox Name="Noaa" Content="NOAA SWPC · planetary Kp"/>
+            <CheckBox Name="Noaa" Content="Planetary Kp · NOAA SWPC with W5MMW backup"/>
             <CheckBox Name="Log" Content="WSJT-X · read local ALL.TXT"/>
             <TextBlock Classes="help" Text="WSJT-X reads your local file. PSK Reporter gets your grid and selected calls. WSPR.live gets your grid. RBN via Carrier Wave gets your station call. WSPR spots can also arrive from PSK Reporter." Margin="0,10,0,0"/>
             <TextBlock Classes="help" Text="Check Sources &amp; scoring on the dashboard for the last response from each enabled service."/>
@@ -154,7 +177,11 @@
       <TabItem Header="DXpeditions">
         <Grid Margin="6,12" RowDefinitions="Auto,Auto,*,Auto">
           <TextBlock Name="CalendarStatus" Classes="title"/>
-          <TextBlock Grid.Row="1" Classes="help" Text="Scheduled calls are watched during the listed UTC dates. A recent matching spot triggers an alert. The schedule alone never triggers one." Margin="0,6,0,10"/>
+          <StackPanel Grid.Row="1" Margin="0,6,0,10" Spacing="4">
+            <CheckBox Name="AlwaysShowExpeditionSpots" Content="Always show DXpedition spots"/>
+            <TextBlock Classes="help" Text="By default, Spot alerts follows “Who heard the station?” under Notifications. Check this box to show DXpedition spots from all receivers without changing pop-up notifications."/>
+            <TextBlock Classes="help" Text="Scheduled calls are watched during the listed UTC dates. The schedule alone never triggers an alert."/>
+          </StackPanel>
           <ScrollViewer Grid.Row="2"><StackPanel Name="CalendarEntries" Margin="0,0,34,0" Spacing="8"/></ScrollViewer>
           <TextBlock Grid.Row="3" Classes="help" Text="Calendar by HamDXMap · refreshed daily. DX Advisor also recognizes US 1×1 special-event calls from incoming reports." Margin="0,10,0,0"/>
         </Grid>
