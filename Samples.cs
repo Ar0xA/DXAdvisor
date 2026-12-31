@@ -468,6 +468,10 @@ static class Checks
             "DNS recovery fetches once then resumes normal WSPR pacing");
         var probeCount=probes.Count;
         clock.Now=clock.Now.AddMinutes(5);
+        fake.Responses.Enqueue(()=>throw new HttpRequestException(HttpRequestError.ConnectionError));
+        check(Read().NextCheck==clock.Now.AddMinutes(5),"uncertain WSPR sends retain the five-minute slot");
+        clock.Now=clock.Now.AddMinutes(5);
+        options=options with { Sources=options.Sources with { Wspr=false,Cluster=true } };
         foreach (int seconds in new[]{30,60,120,300})
         {
             fake.Responses.Enqueue(()=>throw new HttpRequestException(HttpRequestError.ConnectionError));
@@ -476,6 +480,7 @@ static class Checks
                 "connection retry without DNS probe after "+seconds+" seconds");
             clock.Now=failed.NextCheck!.Value;
         }
+        options=options with { Sources=options.Sources with { Wspr=true,Cluster=false } };
         fake.Responses.Enqueue(()=>throw new TaskCanceledException());
         check(Read().NextCheck==clock.Now.AddMinutes(5),"timeouts retain the normal poll interval");
         clock.Now=clock.Now.AddMinutes(5);
@@ -513,6 +518,12 @@ static class Checks
         clock.Now=clock.Now.AddMinutes(4);
         Poll();
         check(pskHttp.Requests.Count==2,"PSK recovery respects the next five-minute snapshot slot");
+        clock.Now=clock.Now.AddMinutes(1);
+        pskHttp.Responses.Enqueue(()=>throw new HttpRequestException(HttpRequestError.ConnectionError));
+        Poll();
+        clock.Now=clock.Now.AddSeconds(30);
+        Poll();
+        check(pskHttp.Requests.Count==3,"ambiguous PSK connection failure does not release the provider slot");
     }
 
     static void CheckSources(Selection station,Feed psk, DateTimeOffset now,Action<bool,string> check)

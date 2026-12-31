@@ -122,7 +122,10 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                     pskNext = now.AddMinutes(interval);
                     SaveStamp(stamp,pskNext);
                     var response = await Fetch(first.Name,first.Url,interval,ParsePsk);
-                    pskNext = response.NextCheck ?? time.GetUtcNow().AddMinutes(interval);
+                    // Only DNS failures prove that no HTTP request was transmitted.
+                    var deadline = time.GetUtcNow().AddMinutes(interval);
+                    pskNext = response.NextCheck ?? deadline;
+                    if (response.RetryKind != "DNS" && pskNext < deadline) pskNext = deadline;
                     if (first.Url == targetUrl) targetNext = pskNext;
                     SaveStamp(stamp,pskNext);
                 }
@@ -211,6 +214,12 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         }
         var feed = await Fetch("WSPR",url,5,ParseWspr);
         // Changing the grid or band filter creates a different URL on the same database.
+        if (feed.RetryKind=="Connection")
+        {
+            // Keep the cross-filter service slot even if the transport failed after sending.
+            var deadline = time.GetUtcNow().AddMinutes(5);
+            if (feed.NextCheck < deadline) feed = feed with { NextCheck=deadline };
+        }
         if (feed.NextCheck.HasValue) wsprNext=feed.NextCheck.Value;
         return feed;
     }
