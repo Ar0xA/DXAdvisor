@@ -219,7 +219,10 @@ static class Radio
         var byBand = paths.Where(p => p.Direction != "Global" && !p.Spot.InferredMode).ToLookup(p => p.Band);
         var evidence = s.Bands.Distinct().Select(b => new BandEvidence(b,byBand[b],now)).ToArray();
         var peak = evidence.Select(b => b.Activity).DefaultIfEmpty().Max();
-        var ranking = BandRank.Sort(evidence.Select(b => RankBand(b,b.Score(s.Grid,peak,kp))),BandRank.Overall);
+        var completeWindow = feeds.Any(f => f.Name=="PSK live" && f.Status=="OK" &&
+            f.CoverageStart <= now.AddMinutes(-30) && f.LastSuccess >= now.AddMinutes(-3));
+        var truncated = feeds.Any(f => f.Name=="PSK live" && f.Incomplete);
+        var ranking = BandRank.Sort(evidence.Select(b => RankBand(b,b.Score(s.Grid,peak,kp,completeWindow,truncated))),BandRank.Overall);
         var visible = paths.Where(p => s.Modes.Contains(p.Spot.Mode)).ToList();
         var rules = interests.Options.Popups;
         var candidates = visible.Where(p => p.Target || p.Dx || p.VhfDistance).ToArray();

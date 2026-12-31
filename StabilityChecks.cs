@@ -104,6 +104,12 @@ static class StabilityChecks
                 File.ReadAllText(path+".bak").Contains("JO32"),"saving after recovery preserves valid backup");
         }
         finally { dir.Delete(true); }
+        var live = new Feed("PSK live",now,Enumerable.Range(0,8).Select(i => spot with { Tx="F"+i+"DX" }).ToList())
+            { CoverageStart=now.AddMinutes(-31),LastSuccess=now };
+        BandTrend Trend(Feed feed) => Radio.Analyze(station,[feed],now).Ranking.First().Breakdown.Change;
+        check(Trend(live)==BandTrend.Rising && Trend(live with { CoverageStart=now.AddMinutes(-5) })==BandTrend.Unknown &&
+            Trend(live with { Incomplete=true })==BandTrend.Unknown && Trend(live with { Status="Reconnecting" })==BandTrend.Unknown,
+            "zero-to-active trend requires continuous untruncated coverage, not a cold start");
         // Next check
     }
 }

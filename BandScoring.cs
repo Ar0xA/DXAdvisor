@@ -63,7 +63,7 @@ sealed class BandEvidence
         return ((int)Math.Floor(Math.Atan2(y,x)/(45*rad)+.5)+8)%8;
     }
 
-    public BandScore Score(string home,double peak,double? kp)
+    public BandScore Score(string home,double peak,double? kp,bool completeWindow,bool truncated)
     {
         // A square-root ratio preserves differences between busy bands without letting
         // raw volume dominate DX. The floor limits the reward for a handful of calls.
@@ -94,7 +94,7 @@ sealed class BandEvidence
         var change = BandTrend.Unknown;
         double trend = 0;
         // Do not mistake a newly connected feed with no prior data for an opening.
-        if (previous > 0 && Math.Max(recent,previous) >= 5)
+        if (!truncated && (previous > 0 || completeWindow) && Math.Max(recent,previous) >= 5)
         {
             var delta = (recent-previous)/(double)Math.Max(recent,previous);
             change = delta >= .2 ? BandTrend.Rising : delta <= -.2 ? BandTrend.Falling : BandTrend.Stable;

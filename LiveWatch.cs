@@ -10,6 +10,7 @@ sealed class LiveWatch
     DateTimeOffset attempt = DateTimeOffset.UtcNow;
     DateTimeOffset? received, retry, latest;
     int malformed;
+    DateTimeOffset? coverageStart;
     // Published sets are never mutated. Only the listener changes broker subscriptions.
     volatile HashSet<string> desired = [];
     volatile bool usePublicDns;
@@ -29,7 +30,8 @@ sealed class LiveWatch
             if (history.Incomplete(now)) detail += $" History incomplete: {history.Dropped:N0} reports evicted this session.";
             return new Feed("PSK live",attempt,spots,status)
             {
-                LastSuccess = received, Observed = latest, NextCheck = retry, Skipped = malformed, Detail=detail.Trim(), Incomplete=history.Incomplete(now)
+                LastSuccess = received, Observed = latest, NextCheck = retry, Skipped = malformed, Detail=detail.Trim(), Incomplete=history.Incomplete(now),
+                CoverageStart=status=="OK" ? coverageStart : null
             };
         }
     }
@@ -90,6 +92,8 @@ sealed class LiveWatch
         var topics = Topics(station,targets,rules);
         if (!desired.SetEquals(topics)) desired = topics;
     }
+
+    static bool IsGridTopic(string topic) => topic.StartsWith("pskr/filter/v2/+/+/+/+/",StringComparison.Ordinal);
 
     static async Task ApplyChanges(IMqttClient client,HashSet<string> active,HashSet<string> next,CancellationToken token)
     {
@@ -163,6 +167,7 @@ sealed class LiveWatch
                 await ApplyChanges(client,[],active,token);
                 lock (history)
                 {
+                    coverageStart = DateTimeOffset.UtcNow;
                     status = "OK";
                     attempt = DateTimeOffset.UtcNow;
                     reason = "";
@@ -174,6 +179,9 @@ sealed class LiveWatch
                     if (next != active)
                     {
                         await ApplyChanges(client,active,next,token);
+                        // Changes to regional subscriptions start a new coverage window.
+                        if (!active.Where(IsGridTopic).ToHashSet().SetEquals(next.Where(IsGridTopic)))
+                            lock (history) coverageStart = DateTimeOffset.UtcNow;
                         active = next;
                     }
                     await Task.Delay(2000,token);

@@ -7,6 +7,7 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
     public string? RetryKind { get; init; }
     public int ServerFailures { get; init; }
     public string Detail { get; init; } = "";
+    public DateTimeOffset? CoverageStart { get; init; }
     public bool Incomplete { get; init; }
     public int Skipped { get; init; }
 
