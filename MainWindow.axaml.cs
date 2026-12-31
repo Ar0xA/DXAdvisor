@@ -37,7 +37,7 @@ public partial class MainWindow : Window
     List<Feed> cached = [];
     DateTimeOffset nextScan;
     string? scanError;
-    bool busy;
+    bool busy, collecting;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
     readonly Dictionary<string,DateTimeOffset> notified = new();
     Settings saved = new Settings(Example with { Grid="", Call="", Watch=[], Demo=false },"",true).WithExamples();
@@ -257,7 +257,7 @@ public partial class MainWindow : Window
         current = settings;
         scanError = null;
         nextScan = DateTimeOffset.MinValue;
-        busy = false;
+        busy = collecting = false;
         generation++;
         Subscribe(settings,DateTimeOffset.UtcNow,true);
         if (settings.Station.Demo) notified.Clear();
@@ -273,6 +273,46 @@ public partial class MainWindow : Window
         Refresh();
     }
 
+    // Publish immutable snapshots on the UI thread. A slow endpoint must not pause MQTT analysis.
+    async Task Collect(Settings config,int run,CancellationToken token)
+    {
+        collecting = true;
+        var liveHealthy = live?.Healthy == true;
+        var targets = subscriptions;
+        void Publish(Feed feed) => Dispatcher.UIThread.Post(() =>
+        {
+            if (closed || run!=generation || !collecting) return;
+            cached = [..cached.Where(f => f.Name!=feed.Name),feed];
+        });
+        try
+        {
+            var reports = await Task.Run(() => feeds.Read(config.Station,
+                config.Options.Sources.Log && config.Path.Length==0 ? LogFile.Find() : config.Path,
+                config.Options,liveHealthy,targets,token,Publish),token);
+            if (closed || run!=generation) return;
+            cached = reports;
+            scanError = null;
+            nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
+            foreach (var report in reports)
+                if (report.NextCheck is {} retry && retry < nextScan && report.Name!="PSK live") nextScan=retry;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            if (closed || run!=generation) return;
+            nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
+            scanError = "Collection failed · "+e.Message;
+        }
+        finally
+        {
+            if (!closed && run==generation)
+            {
+                collecting = false;
+                Refresh();
+            }
+        }
+    }
+
     async void Refresh()
     {
         var run = generation;
@@ -284,23 +324,13 @@ public partial class MainWindow : Window
         try
         {
             var s = config.Station;
-            if (DateTimeOffset.UtcNow >= nextScan)
-            {
-                var liveHealthy = live?.Healthy == true;
-                var targets = subscriptions;
-                var reports = await Task.Run(async () => s.Demo ? Samples.Create() :
-                    await feeds.Read(s,config.Options.Sources.Log && config.Path.Length == 0 ? LogFile.Find() : config.Path,config.Options,liveHealthy,targets,token));
-                if (closed || generation != run) return;
-                cached = reports;
-                nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
-                foreach (var report in reports)
-                    if (report.RetryKind != null && report.NextCheck is {} retry && retry < nextScan) nextScan = retry;
-            }
+            if (s.Demo) cached = Samples.Create();
+            else if (!collecting && DateTimeOffset.UtcNow >= nextScan)
+                _ = Collect(config,run,token);
             Subscribe(config,DateTimeOffset.UtcNow);
             var input = live == null ? cached : [live.Snapshot(), ..cached];
-            var data = await Task.Run(() => Radio.Analyze(s,input,DateTimeOffset.UtcNow,config.Options));
+            var data = await Task.Run(() => Radio.Analyze(s,input,DateTimeOffset.UtcNow,config.Options,token),token);
             if (closed || generation != run) return;
-            scanError = null;
             Render(data,s);
             if (!s.Demo && IsEnabled) Alert(data);
         }

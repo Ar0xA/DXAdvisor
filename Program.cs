@@ -207,13 +207,14 @@ static class Radio
             reports.Max(p => p.Km),reports.FirstOrDefault()?.Spot.Time,modes);
     }
 
-    public static Scan Analyze(Selection s, List<Feed> feeds, DateTimeOffset now, Preferences? preferences = null)
+    public static Scan Analyze(Selection s, List<Feed> feeds, DateTimeOffset now, Preferences? preferences = null, CancellationToken token=default)
     {
         var interests = new Interests(preferences ?? new(),feeds,now);
         var paths = ResolveCluster(feeds,now)
             .GroupBy(p => p.Key).Select(group => group.Aggregate((a,b) => a.Merge(b)))
             .OrderByDescending(p => p.Time)
-            .Select(p => Classify(s,p,interests)).OfType<PathReport>().ToList();
+            .Select(p => { token.ThrowIfCancellationRequested(); return Classify(s,p,interests); })
+            .OfType<PathReport>().ToList();
         var kp = feeds.Select(f => f.CurrentKp(now)).FirstOrDefault(k => k.HasValue);
         var byBand = paths.Where(p => p.Direction != "Global" && !p.Spot.InferredMode).ToLookup(p => p.Band);
         var evidence = s.Bands.Distinct().Select(b => new BandEvidence(b,byBand[b],now)).ToArray();
