@@ -60,6 +60,15 @@ PSK Reporter history uses **one request across the entire app every five minutes
 
 The app checks due work roughly once a minute. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
 
+##images
+<img width="1148" height="834" alt="image" src="https://github.com/user-attachments/assets/a957999c-ce3c-4668-b458-b521c5979b1e" />
+<img width="1220" height="892" alt="image" src="https://github.com/user-attachments/assets/a29bb691-1d1c-4055-8acf-6e1eb67d7828" />
+<img width="1211" height="886" alt="image" src="https://github.com/user-attachments/assets/dffb6d83-cd6e-448d-8ff8-0d372575a146" />
+<img width="538" height="258" alt="image" src="https://github.com/user-attachments/assets/4ad88395-a393-4e73-95a2-e6cc2f2642e5" />
+
+
+
+
 ## Build from source
 
 Install the .NET 8 SDK. From the project directory, run the offline checks and launch the app.
