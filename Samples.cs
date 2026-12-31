@@ -430,6 +430,10 @@ static class Checks
         clock.Now=now.AddMinutes(36);
         Reply("<receptionReports/>");
         check(Read(true).Sum(f=>f.Spots.Count)==0,"retained PSK target data expires normally");
+        clock.Now=now.AddHours(2);
+        Reply("<receptionReports/>");
+        Read(true);
+        check(input.CachedCount==1,"inactive target URL and stale feed are evicted");
     }
 
     static void CheckRecovery(Selection station,DateTimeOffset now,Action<bool,string> check)

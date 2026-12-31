@@ -18,6 +18,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         DefaultRequestHeaders = { { "User-Agent",$"DXAdvisor/{DXAdvisor.Updates.Installed} (local amateur radio dashboard)" } }
     };
     readonly ConcurrentDictionary<string,Feed> cache = new();
+    readonly ConcurrentDictionary<string,DateTimeOffset> lastUsed = new();
     readonly ConcurrentDictionary<string,DateTimeOffset> limitedUntil = new();
     readonly ConcurrentDictionary<string,Recovery> recovery = new();
     readonly ConcurrentDictionary<string,SemaphoreSlim> hostGates = new();
@@ -33,6 +34,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         await gate.WaitAsync(token);
         try
         {
+            TrimCache();
             var grid = s.Grid[..4];
             var enabled = preferences.Sources;
             usePublicDns = enabled.PublicDns;
@@ -85,6 +87,26 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             return (await Task.WhenAll(jobs)).SelectMany(batch => batch).ToList();
         }
         finally { gate.Release(); }
+    }
+
+    // Expire inactive payloads together with their validators. Never remove a live cooldown.
+    internal int CachedCount => cache.Count;
+    void TrimCache()
+    {
+        var now = time.GetUtcNow();
+        var excess = cache.Count-256;
+        foreach (var (url,feed) in cache.Where(x => x.Value.NextCheck < now).OrderBy(x => lastUsed.GetValueOrDefault(x.Key)))
+        {
+            var touched = lastUsed.GetValueOrDefault(url);
+            if (touched > now.AddHours(-1) && excess<=0) break;
+            if (touched > now.AddMinutes(-5) || feed.ServerFailures>0 && feed.NextCheck > now.AddHours(-1)) continue;
+            if (feed.Spots.Any(p => p.Recent(now)) || feed.CalendarValid(now) || feed.CurrentKp(now)!=null ||
+                feed.Schedule != null && feed.LastSuccess >= now.AddHours(-1)) continue;
+            cache.TryRemove(url,out _);
+            validators.TryRemove(url,out _);
+            lastUsed.TryRemove(url,out _);
+            excess--;
+        }
     }
 
     // The limit applies to the whole PSK service. Read() holds the scan gate while
@@ -251,6 +273,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
     async Task<Feed> FetchOnHost(CancellationToken token,string name,string url,string host,int minutes,Func<string,Feed> parse)
     {
         var now = time.GetUtcNow();
+        lastUsed[url] = now;
         if (cache.TryGetValue(url,out var hit) && hit.NextCheck > now) return hit;
         if (limitedUntil.TryGetValue(host,out var resume) && resume > now)
             return (hit ?? new Feed(name,default,[])) with { Status="Rate limited", NextCheck=resume,
