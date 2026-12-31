@@ -8,8 +8,12 @@ namespace DXAdvisor;
 
 public partial class OptionsWindow : Window
 {
-    readonly Dictionary<string,TextBox> distances = new();
+    readonly Dictionary<string,(TextBox Box,TextBlock Label)> distances = new();
+    readonly Dictionary<string,int> limits = new();
+    DistanceUnit unit;
+    readonly Dictionary<Continent,CheckBox> continentBoxes = new();
     readonly List<RareStation> stations = [];
+    string[] watchCalls = [];
     bool reset;
     string originalCall = "", originalLabel = "";
 
@@ -26,14 +30,40 @@ public partial class OptionsWindow : Window
         Rbn.IsChecked = sources.Rbn;
         Log.IsChecked = sources.Log;
         Calendar.IsChecked = sources.Calendar;
+        PotaSource.IsChecked = sources.Pota;
+        Cluster.IsChecked = sources.Cluster;
+        PublicDns.IsChecked = sources.PublicDns;
+        AlwaysShowPotaSpots.IsChecked = prefs.AlwaysShowPotaSpots;
+
+        foreach (var area in Enum.GetValues<Continent>())
+        {
+            if (area is Continent.None or Continent.All) continue;
+            var name = area switch
+            {
+                Continent.NorthAmerica => "North America",
+                Continent.SouthAmerica => "South America",
+                _ => area.ToString()
+            };
+            var box = new CheckBox { Content=name, IsChecked=prefs.HiddenContinents.HasFlag(area) };
+            Grid.SetColumn(box,continentBoxes.Count%3);
+            Grid.SetRow(box,continentBoxes.Count/3);
+            ContinentFilters.Children.Add(box);
+            continentBoxes[area] = box;
+        }
+        ShowAllContinents.Click += (_,_) =>
+        {
+            foreach (var box in continentBoxes.Values) box.IsChecked = false;
+        };
 
         var rules = prefs.Popups;
         Master.IsChecked = settings.Notifications;
-        FocusPopup.IsChecked = rules.TakeFocus;
         Watch.IsChecked = rules.Watch;
         Rare.IsChecked = rules.Rare;
         Expeditions.IsChecked = rules.Expeditions;
+        PotaAlerts.IsChecked = rules.Pota;
+        AlwaysShowExpeditionSpots.IsChecked = prefs.AlwaysShowExpeditionSpots;
         Events.IsChecked = rules.Events;
+        PossibleEvents.IsChecked = rules.PossibleEvents;
         Distance.IsChecked = rules.Dx;
         Vhf.IsChecked = rules.TwoMeters;
         Uhf.IsChecked = rules.SeventyCm;
@@ -52,11 +82,12 @@ public partial class OptionsWindow : Window
 
         foreach (var band in Radio.Bands.Keys)
         {
-            var limit = new TextBox { MaxLength=5, Text=prefs.Minimum(band,settings.Station.Dx).ToString() };
-            distances[band] = limit;
+            var limit = new TextBox { MaxLength=5 };
+            limits[band] = prefs.Minimum(band,settings.Station.Dx);
             var row = new Grid { ColumnDefinitions=new("64,*,38"), Margin=new Thickness(0,5,12,5) };
             var title = new TextBlock { Text=band, VerticalAlignment=VerticalAlignment.Center, FontWeight=FontWeight.SemiBold };
-            var units = new TextBlock { Text="km", VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(6,0) };
+            var units = new TextBlock { VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(6,0) };
+            distances[band] = (limit,units);
             Grid.SetColumn(limit,1);
             Grid.SetColumn(units,2);
             row.Children.Add(title);
@@ -66,12 +97,35 @@ public partial class OptionsWindow : Window
             Grid.SetRow(row,(distances.Count-1)%6);
             Limits.Children.Add(row);
         }
+        unit = prefs.Unit;
+        Units.SelectedIndex = (int)unit;
+        ShowDistances();
+        Units.SelectionChanged += (_,_) =>
+        {
+            if (Units.SelectedIndex == (int)unit) return;
+            if (!ReadDistances()) { Units.SelectedIndex = (int)unit; return; }
+            unit = (DistanceUnit)Units.SelectedIndex;
+            ShowDistances();
+        };
         ResetDistances.Click += (_,_) =>
         {
-            foreach (var (band,box) in distances) box.Text = new Preferences().Minimum(band,4000).ToString();
+            var defaults = new Preferences();
+            foreach (var band in distances.Keys) limits[band] = defaults.Minimum(band,4000);
+            ShowDistances();
         };
 
+        watchCalls = settings.Station.Watch;
         stations.AddRange(prefs.Rare);
+        EditWatchlist.Click += async (_,_) =>
+        {
+            if (!CommitRareEdit()) return;
+            var editor = new WatchEditor(new WatchEntries(watchCalls,stations.ToArray()));
+            if (await editor.ShowDialog<WatchEntries?>(this) is not {} entries) return;
+            watchCalls = entries.Watch;
+            stations.Clear();
+            stations.AddRange(entries.Rare);
+            ListStations();
+        };
         RareList.SelectionChanged += (_,_) => EditEntry(RareList.SelectedIndex);
         AddStation.Click += (_,_) => UpdateRare();
         NewEntry.Click += (_,_) => { RareList.SelectedIndex=-1; EditEntry(-1); };
@@ -105,8 +159,7 @@ public partial class OptionsWindow : Window
             ResetLabel.Text = "Save options to restore the original positions and sizes of all cards.";
             ResetCards.IsEnabled = false;
         };
-        Commit.Click += (_,_) => Save();
-        Dismiss.Click += (_,_) => Close();
+        DialogActions.Bind(this,Commit,Dismiss,Save);
         Tabs.SelectedIndex = bands ? 1 : 0;
     }
 
@@ -142,6 +195,8 @@ public partial class OptionsWindow : Window
         EditEntry(-1);
     }
 
+    bool CommitRareEdit() => (RareCall.Text == originalCall && RareNote.Text == originalLabel) || UpdateRare();
+
     bool UpdateRare()
     {
         int index = RareList.SelectedIndex;
@@ -164,19 +219,34 @@ public partial class OptionsWindow : Window
         return false;
     }
 
-    void Save()
+    void ShowDistances()
     {
-        var limits = new Dictionary<string,int>();
-        foreach (var (band,box) in distances)
+        Problem.Text = "";
+        foreach (var (band,field) in distances)
         {
-            if (!int.TryParse(box.Text,out var km) || km is < 0 or > 20000)
+            field.Box.Text = unit.FromKm(limits[band]).ToString();
+            field.Label.Text = unit.Symbol();
+        }
+    }
+
+    bool ReadDistances()
+    {
+        foreach (var (band,field) in distances)
+        {
+            if (!unit.TryRead(field.Box.Text,limits[band],out var km))
             {
-                Invalid($"Enter 0–20000 km for {band}.",1);
-                box.Focus();
-                return;
+                Invalid($"Enter 0–{unit.FromKm(20000)} {unit.Symbol()} for {band}.",1);
+                field.Box.Focus();
+                return false;
             }
             limits[band] = km;
         }
+        return true;
+    }
+
+    void Save()
+    {
+        if (!ReadDistances()) return;
         TimeSpan? start = null, end = null;
         if (Quiet.IsChecked == true)
         {
@@ -194,16 +264,23 @@ public partial class OptionsWindow : Window
         var rules = new PopupRules(Watch.IsChecked == true, Rare.IsChecked == true, Expeditions.IsChecked == true,
             Events.IsChecked == true, Distance.IsChecked == true,Vhf.IsChecked == true,Uhf.IsChecked == true,
             Number(Repeat),Number(MaxAge),Number(Duration),start,end,scope,
-            scope == ReceiverScope.Nearby ? Number(Radius) : Math.Clamp(Number(Radius),1,500),FocusPopup.IsChecked == true);
+            scope == ReceiverScope.Nearby ? Number(Radius) : Math.Clamp(Number(Radius),1,500),PotaAlerts.IsChecked == true,
+            PossibleEvents.IsChecked == true);
         if (!rules.Valid())
         {
             Invalid("Use 1–30 min age, 1–1440 min repeat, 3–60 sec display and 1–500 km nearby.",0);
             return;
         }
-        if ((RareCall.Text != originalCall || RareNote.Text != originalLabel) && !UpdateRare()) return;
+        if (!CommitRareEdit()) return;
         var sources = new Sources(Live.IsChecked == true,Psk.IsChecked == true,Wspr.IsChecked == true,Noaa.IsChecked == true,
-            Rbn.IsChecked == true,Log.IsChecked == true,Calendar.IsChecked == true);
-        var prefs = new Preferences { Sources=sources, Popups=rules, Rare=stations.ToArray(), Distances=limits };
-        Close(((Preferences Options,bool Enabled,bool Reset)?)(prefs,Master.IsChecked == true,reset));
+            Rbn.IsChecked == true,Log.IsChecked == true,Calendar.IsChecked == true,PotaSource.IsChecked == true,Cluster.IsChecked == true,
+            PublicDns.IsChecked == true);
+        var hidden = Continent.None;
+        foreach (var (area,box) in continentBoxes)
+            if (box.IsChecked == true) hidden |= area;
+        var prefs = new Preferences { HiddenContinents=hidden, Sources=sources, Popups=rules, Rare=stations.ToArray(), Distances=limits, Unit=unit,
+            AlwaysShowPotaSpots=AlwaysShowPotaSpots.IsChecked == true,
+            AlwaysShowExpeditionSpots=AlwaysShowExpeditionSpots.IsChecked == true };
+        Close(((Preferences Options,string[] Watch,bool Enabled,bool Reset)?)(prefs,watchCalls,Master.IsChecked == true,reset));
     }
 }

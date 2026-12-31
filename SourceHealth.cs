@@ -1,10 +1,14 @@
 record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status = "OK", double? Kp = null,
-    List<Expedition>? Calendar = null)
+    List<Expedition>? Calendar = null, List<Activation>? Schedule = null)
 {
     public DateTimeOffset? LastSuccess { get; init; }
     public DateTimeOffset? Observed { get; init; }
     public DateTimeOffset? NextCheck { get; init; }
+    public string? RetryKind { get; init; }
+    public int ServerFailures { get; init; }
     public string Detail { get; init; } = "";
+    public DateTimeOffset? CoverageStart { get; init; }
+    public bool Incomplete { get; init; }
     public int Skipped { get; init; }
 
     public static bool Recent(DateTimeOffset time, DateTimeOffset now) =>
@@ -26,14 +30,20 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
         {
             if (spot.Time > now.AddMinutes(1)) { future++; continue; }
             if (!latest.HasValue || spot.Time > latest) latest = spot.Time;
-            if (Recent(spot.Time,now)) valid++;
+            if (spot.Recent(now)) valid++;
         }
 
         string state = Status;
         string message = Detail;
         bool warning = Status != "OK" && Status != "Connecting" && Status != "Queued";
         var usable = valid > 0;
-        if (Calendar != null)
+        if (Schedule != null)
+        {
+            usable = success >= now.AddHours(-1);
+            message += usable ? $"  {Schedule.Count} scheduled activations." : "  Schedule over an hour old.";
+            if (!usable && !warning) state = "Stale";
+        }
+        else if (Calendar != null)
         {
             usable = CalendarValid(now);
             message += usable ? $"  {Expedition.ActiveCalls([this],now).Length} scheduled calls today." : "  Calendar over 36 h old. Matching paused.";
@@ -59,17 +69,17 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
         if (warning && usable) message += "  Using cached data.";
         if (warning && !usable && success != null && latest < now.AddMinutes(-30) && Kp == null) message += "  Cached reports expired.";
         if (state == "Quiet") message += "  Connected, no recent packets.";
-        if (state == "Stale" && Calendar == null && Kp == null) message += "  No reports within 30 min.";
-        if (state == "OK" && (Skipped > 0 || future > 0)) state = "Partial";
+        if (state == "Stale" && Schedule == null && Calendar == null && Kp == null) message += "  No reports within 30 min.";
+        if (state == "OK" && (Incomplete || Skipped > 0 || future > 0)) state = "Partial";
         if (state == "OK" && NextCheck != null && NextCheck < now.AddMinutes(-2)) state = "Overdue";
         warning |= state is "Stale" or "Quiet" or "Partial" or "Clock error" or "Overdue";
         if (state == "No reports") message = "No spots returned.";
-        return new(Name,state,warning,usable,Checked,success,latest,NextCheck,message.Trim());
+        return new(Name,state,warning,usable,Checked,success,latest,NextCheck,message.Trim(),RetryKind);
     }
 }
 
 record Health(string Name,string State,bool Warning,bool Usable,DateTimeOffset Checked,DateTimeOffset? Success,
-    DateTimeOffset? Latest,DateTimeOffset? Next,string Description)
+    DateTimeOffset? Latest,DateTimeOffset? Next,string Description,string? RetryKind=null)
 {
     public string Times(DateTimeOffset now)
     {
@@ -77,7 +87,12 @@ record Health(string Name,string State,bool Warning,bool Usable,DateTimeOffset C
             value.Value.UtcDateTime.Date == now.UtcDateTime.Date ? value.Value.UtcDateTime.ToString("HH:mm:ss") : value.Value.UtcDateTime.ToString("dd MMM HH:mm");
         var check = Name == "PSK live" ? "Connection" : "Checked";
         var ok = Name == "PSK live" ? "Last packet" : "Last success";
-        return $"{check} {Stamp(Checked)}    ·    {ok} {Stamp(Success)}    ·    Latest data {Stamp(Latest)}"+
-            (Next.HasValue ? "    ·    Next check "+Stamp(Next) : "");
+        var next = Next.HasValue ? "    ·    Next check "+Stamp(Next) : "";
+        if (Next is {} due && (RetryKind != null || State is "Rate limited" or "Timeout" or "Reconnecting" || State.StartsWith("HTTP ")))
+        {
+            var seconds = Math.Max(0,(int)Math.Min(int.MaxValue,Math.Ceiling((due-now).TotalSeconds)));
+            next = $"    ·    {RetryKind ?? State} retry in {seconds/60:00}:{seconds%60:00} ({Stamp(Next)} UTC)";
+        }
+        return $"{check} {Stamp(Checked)}    ·    {ok} {Stamp(Success)}    ·    Latest data {Stamp(Latest)}"+next;
     }
 }

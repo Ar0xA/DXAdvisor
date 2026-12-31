@@ -2,14 +2,14 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 record Sources(bool Live = true, bool Psk = true, bool Wspr = true, bool Noaa = true,
-    bool Rbn = true, bool Log = true, bool Calendar = true);
+    bool Rbn = true, bool Log = true, bool Calendar = true, bool Pota = true, bool Cluster = true, bool PublicDns = false);
 
 enum ReceiverScope { Anywhere, MyGrid, Nearby }
 
 record PopupRules(bool Watch = true, bool Rare = true, bool Expeditions = true, bool Events = true,
     bool Dx = true, bool TwoMeters = true, bool SeventyCm = true, int RepeatMinutes = 30,
     int MaxAgeMinutes = 10, int DurationSeconds = 10, TimeSpan? QuietFrom = null, TimeSpan? QuietUntil = null,
-    ReceiverScope Scope = ReceiverScope.Anywhere, int RadiusKm = 180, bool TakeFocus = true)
+    ReceiverScope Scope = ReceiverScope.Anywhere, int RadiusKm = 180, bool Pota = true, bool PossibleEvents = false)
 {
     public bool Valid() => Enum.IsDefined(Scope) && RadiusKm is >= 1 and <= 500 &&
         RepeatMinutes is >= 1 and <= 1440 && MaxAgeMinutes is >= 1 and <= 30 &&
@@ -33,7 +33,9 @@ record PopupRules(bool Watch = true, bool Rare = true, bool Expeditions = true, 
         if (Rare && p.Rare) return p.RareLabel == "" ? "Rare station" : "Rare · "+p.RareLabel;
         if (Watch && p.Watch) return "Watchlist";
         if (Expeditions && p.Expedition) return "DXpedition · "+p.Destination;
+        if (Pota && p.Park != null) return "POTA · "+p.Park;
         if (Events && p.SpecialEvent) return "US 1×1 special event";
+        if (PossibleEvents && p.PossibleEvent) return "Possible special event";
         if (p.VhfDistance && (p.Band == "2m" ? TwoMeters : SeventyCm)) return p.DistanceReason;
         if (Dx && p.Dx) return p.DistanceReason;
         return null;
@@ -47,22 +49,54 @@ record RareStation(string Call, string Label)
         (Call.EndsWith('*') || Call.Any(char.IsDigit)) && !Label.Any(char.IsControl);
 }
 
+enum DistanceUnit { Kilometers, Miles }
+
+static class DistanceUnits
+{
+    const double KmPerMile = 1.609344;
+    public static string Symbol(this DistanceUnit unit) => unit == DistanceUnit.Miles ? "mi" : "km";
+    public static int FromKm(this DistanceUnit unit, int km) =>
+        unit == DistanceUnit.Miles ? (int)Math.Round(km / KmPerMile) : km;
+    public static string Format(this DistanceUnit unit, int? km) =>
+        $"{(km.HasValue ? unit.FromKm(km.Value).ToString("N0") : "?")} {unit.Symbol()}";
+
+    public static bool TryRead(this DistanceUnit unit, string? text, int originalKm, out int km)
+    {
+        km = originalKm;
+        if (!int.TryParse(text,out var value) || value < 0 || value > unit.FromKm(20000)) return false;
+        // Keep the exact threshold when its rounded mile value hasn't changed.
+        if (value != unit.FromKm(originalKm))
+            km = unit == DistanceUnit.Miles ? (int)Math.Round(value * KmPerMile) : value;
+        return true;
+    }
+}
+
 record Preferences
 {
     public Sources Sources { get; init; } = new();
     public PopupRules Popups { get; init; } = new();
     public RareStation[] Rare { get; init; } = [];
+    public Continent HiddenContinents { get; init; }
+    public bool AlwaysShowPotaSpots { get; init; }
+    public bool AlwaysShowExpeditionSpots { get; init; }
+    public DistanceUnit Unit { get; init; } = DistanceUnit.Kilometers;
     public Dictionary<string,int> Distances { get; init; } = new();
     public int Minimum(string band, int fallback) =>
         Distances.GetValueOrDefault(band,band is "2m" or "70cm" ? 300 : fallback);
-    public bool Valid() => Sources != null && Popups?.Valid() == true && Rare is { Length: <= 100 } &&
+    public bool Valid() => (HiddenContinents & ~Continent.All) == 0 && Enum.IsDefined(Unit) && Sources != null && Popups?.Valid() == true && Rare is { Length: <= 100 } &&
         Distances != null && Distances.All(x => Radio.Bands.ContainsKey(x.Key) && x.Value is >= 0 and <= 20000) &&
         Rare.All(r => r?.Valid() == true) && Rare.DistinctBy(r => r.Call).Count() == Rare.Length;
 
-    public string[] Targets(Selection station, IEnumerable<Expedition> active) =>
-        station.Watch.Concat(Rare.Select(r => r.Call)).Concat(active.Select(x => x.Call))
-            .Where(c => !c.Contains('*')).Distinct().ToArray();
+    public string[] Targets(Selection station, IEnumerable<Expedition> active)
+    {
+        var calls = station.Watch.Concat(Rare.Select(r => r.Call));
+        if (Sources.Calendar && (Popups.Scope == ReceiverScope.Anywhere || AlwaysShowExpeditionSpots))
+            calls = calls.Concat(active.Select(x => x.Call));
+        return calls.Where(c => c != station.Call && !c.Contains('*')).Distinct().ToArray();
+    }
 }
+
+record Activation(string Call,string Park,DateTimeOffset Start,DateTimeOffset End);
 
 record Expedition(string Call, string Location, DateOnly Start, DateOnly End)
 {
@@ -117,9 +151,20 @@ sealed class Interests
     readonly Dictionary<string,string> rare;
     readonly RareStation[] prefixes;
     readonly Dictionary<string,string> expeditions;
+    readonly ILookup<string,Activation> schedule;
+    readonly Dictionary<(string Call,string Band,string Mode),string> parks = new();
     public Interests(Preferences options, IEnumerable<Feed> feeds, DateTimeOffset now)
     {
         Options = options;
+        schedule = feeds.Where(f => f.Schedule != null && (f.LastSuccess ?? f.Checked) >= now.AddHours(-1))
+            .SelectMany(f => f.Schedule!).Where(a => a.Start <= now && now < a.End).ToLookup(a => a.Call);
+        foreach (var spot in feeds.Where(f => f.Name is "POTA" or "DX Cluster").SelectMany(f => f.Spots)
+            .Where(p => p.Park != null && p.Recent(now)).OrderBy(p => p.Source == "POTA").ThenBy(p => p.Time))
+        {
+            foreach (var (band,range) in Radio.Bands)
+                if (spot.MHz >= range.Low && spot.MHz <= range.High)
+                    parks[(spot.Tx,band,spot.Mode)] = spot.Park!;
+        }
         rare = options.Rare.Where(r => !r.Call.EndsWith('*')).ToDictionary(r => r.Call,r => r.Label);
         prefixes = options.Rare.Where(r => r.Call.EndsWith('*')).OrderByDescending(r => r.Call.Length).ToArray();
         expeditions = Expedition.ActiveCalls(feeds,now).ToDictionary(e => e.Call,e => e.Location);
@@ -131,7 +176,25 @@ sealed class Interests
         return prefixes.FirstOrDefault(r => call.StartsWith(r.Call[..^1],StringComparison.Ordinal))?.Label;
     }
 
+    public string? Park(Spot spot,string band)
+    {
+        if (!Options.Sources.Pota) return null;
+        if (parks.TryGetValue((spot.Tx,band,spot.Mode),out var park) &&
+            (spot.Park == null || park.StartsWith(spot.Park+" · ",StringComparison.Ordinal))) return park;
+        if (spot.Park != null) return spot.Park;
+        // A schedule is supporting evidence, never a spot. Avoid guessing between overlapping parks.
+        if (!schedule.Contains(spot.Tx)) return spot.CqPota ? "Park unknown" : null;
+        var matches = schedule[spot.Tx].Where(a => a.Start <= spot.Time && spot.Time < a.End)
+            .Select(a => a.Park).Distinct().Take(2).ToArray();
+        if (matches.Length == 1) return matches[0]+" (scheduled)";
+        return spot.CqPota ? "Park unknown" : null;
+    }
+
     public string? Destination(string call) => expeditions.GetValueOrDefault(call);
+
+    // Anniversary-style calls, not a verified event list. Exclude ordinary single-digit and portable calls.
+    static readonly Regex Anniversary = new(@"\A(?:[A-Z]{1,2}|[0-9][A-Z])[0-9]{2,4}[A-Z]{2,8}\z");
+    public static bool PossibleEvent(string call) => Anniversary.IsMatch(call);
 
     public static bool Special(string call) => call.Length == 3 && call[0] is 'K' or 'W' or 'N' &&
         char.IsAsciiDigit(call[1]) && char.IsAsciiLetterUpper(call[2]) && call[2] != 'X';
