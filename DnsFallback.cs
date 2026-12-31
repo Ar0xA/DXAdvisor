@@ -55,9 +55,10 @@ sealed class DnsFallback(HttpMessageHandler resolver, TimeProvider clock)
         }
     };
 
-    public async Task<bool> Probe(string host,bool publicDns)
+    public async Task<bool> Probe(string host,bool publicDns,CancellationToken token)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(8));
         try
         {
             try { return (await Dns.GetHostAddressesAsync(host,timeout.Token)).Length > 0; }
@@ -66,7 +67,7 @@ sealed class DnsFallback(HttpMessageHandler resolver, TimeProvider clock)
                 return publicDns && await Resolve(host,timeout.Token) != null;
             }
         }
-        catch (Exception ex) when (ex is SocketException or OperationCanceledException) { return false; }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is SocketException or OperationCanceledException) { return false; }
     }
 
     public async Task<IPAddress?> Resolve(string host,CancellationToken token)

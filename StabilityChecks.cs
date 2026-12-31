@@ -1,5 +1,38 @@
 static class StabilityChecks
 {
+    sealed class DelayedHandler : HttpMessageHandler
+    {
+        public int RbnRequests;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+        {
+            if (request.RequestUri!.Host=="activities.carrierwave.app")
+            {
+                Interlocked.Increment(ref RbnRequests);
+                await Task.Delay(Timeout.Infinite,token);
+            }
+            return new(System.Net.HttpStatusCode.OK) { Content=new StringContent("""{"spots":[]}""") };
+        }
+    }
+
+    static async Task CheckCancellation(Selection station,Action<bool,string> check)
+    {
+        using var handler = new DelayedHandler();
+        using var stop = new CancellationTokenSource();
+        var feeds = new Feeds(handler);
+        var prefs = new Preferences { Sources=new(false,false,false,false,true,false,false,false,true) };
+        var ready = new TaskCompletionSource<Feed>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = feeds.Read(station,null,prefs,token:stop.Token,publish:f=>ready.TrySetResult(f));
+        var fast = await ready.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        check(fast.Name=="DX Cluster" && !pending.IsCompleted,"a healthy feed publishes while RBN is stalled");
+        stop.Cancel();
+        try { await pending.WaitAsync(TimeSpan.FromSeconds(2)); }
+        catch (OperationCanceledException) { }
+        var next = await feeds.Read(station,null,prefs with { Sources=prefs.Sources with { Rbn=false } })
+            .WaitAsync(TimeSpan.FromSeconds(2));
+        check(pending.IsCanceled && handler.RbnRequests==1 && next.Single().Name=="DX Cluster",
+            "cancelling a session stops the HTTP request and prevents queued station lookups");
+    }
+
     public static void Run(Action<bool,string> check)
     {
         var now = DateTimeOffset.Parse("2026-12-31T14:30:00Z");
@@ -40,6 +73,7 @@ static class StabilityChecks
             "bounded live history merges duplicates and protects quiet modes under load");
         check(history.Snapshot(now.AddMinutes(31)).Count==0 && !history.Incomplete(now.AddMinutes(31)),
             "out-of-order live reports expire and history warning clears");
+        CheckCancellation(station,check).GetAwaiter().GetResult();
         // Next check
     }
 }

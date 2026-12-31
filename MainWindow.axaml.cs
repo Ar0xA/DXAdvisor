@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     LiveWatch? live;
     string[] subscriptions = [];
     int generation;
+    CancellationTokenSource monitoring = new();
     List<Feed> cached = [];
     DateTimeOffset nextScan;
     string? scanError;
@@ -111,7 +112,7 @@ public partial class MainWindow : Window
             UpdateStatus.Text = "Open this page in your browser: "+page;
         };
         updateTimer.Tick += async (_,_) => await CheckUpdates();
-        Closed += (_,_) => { closed=true; updateTimer.Stop(); live?.Stop(); timer.Stop(); DismissToast(); };
+        Closed += (_,_) => { closed=true; monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); DismissToast(); };
         Opened += async (_,_) =>
         {
             try
@@ -247,6 +248,8 @@ public partial class MainWindow : Window
 
     void Start(Settings settings)
     {
+        monitoring.Cancel();
+        monitoring = new();
         DismissToast();
         // Keep live history and the calendar when editing targets. Rebuild grid topics even if calls did not change.
         if (!settings.Options.Sources.Calendar || current?.Station.Demo != false || settings.Station.Demo) cached = [];
@@ -273,6 +276,7 @@ public partial class MainWindow : Window
     async void Refresh()
     {
         var run = generation;
+        var token = monitoring.Token;
         var config = current;
         if (config == null || busy || closed) return;
         busy = true;
@@ -285,7 +289,7 @@ public partial class MainWindow : Window
                 var liveHealthy = live?.Healthy == true;
                 var targets = subscriptions;
                 var reports = await Task.Run(async () => s.Demo ? Samples.Create() :
-                    await feeds.Read(s,config.Options.Sources.Log && config.Path.Length == 0 ? LogFile.Find() : config.Path,config.Options,liveHealthy,targets));
+                    await feeds.Read(s,config.Options.Sources.Log && config.Path.Length == 0 ? LogFile.Find() : config.Path,config.Options,liveHealthy,targets,token));
                 if (closed || generation != run) return;
                 cached = reports;
                 nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
@@ -300,6 +304,7 @@ public partial class MainWindow : Window
             Render(data,s);
             if (!s.Demo && IsEnabled) Alert(data);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e)
         {
             if (!closed && generation == run)

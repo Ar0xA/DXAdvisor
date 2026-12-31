@@ -27,17 +27,26 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
     DateTimeOffset wsprNext;
     readonly ConcurrentDictionary<string,(DateTimeOffset? Modified,EntityTagHeaderValue? Tag)> validators = new();
 
-    public async Task<List<Feed>> Read(Selection s, string? log, Preferences preferences, bool liveHealthy=false, string[]? targets=null)
+    public async Task<List<Feed>> Read(Selection s, string? log, Preferences preferences, bool liveHealthy=false, string[]? targets=null,
+        CancellationToken token=default, Action<Feed>? publish=null)
     {
-        await gate.WaitAsync();
+        await gate.WaitAsync(token);
         try
         {
             var grid = s.Grid[..4];
             var enabled = preferences.Sources;
             usePublicDns = enabled.PublicDns;
-            var jobs = new List<Task<Feed>>();
-            var snapshots = enabled.Psk ? ReadPsk(s,targets ?? preferences.Targets(s,[]),enabled.Live && liveHealthy)
-                : Task.FromResult(Array.Empty<Feed>());
+            var jobs = new List<Task<Feed[]>>();
+            async Task<Feed[]> Publish(Task<Feed[]> job)
+            {
+                var batch = await job;
+                token.ThrowIfCancellationRequested();
+                foreach (var feed in batch) publish?.Invoke(feed);
+                return batch;
+            }
+            static async Task<Feed[]> Single(Task<Feed> job) => [await job];
+            void Add(Task<Feed> job) => jobs.Add(Publish(Single(job)));
+            if (enabled.Psk) jobs.Add(Publish(ReadPsk(s,targets ?? preferences.Targets(s,[]),enabled.Live && liveHealthy,token)));
             if (enabled.Wspr)
             {
                 var bands = string.Join(",",s.Bands.Select(b => b switch
@@ -50,43 +59,37 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                     AND (startsWith(rx_loc,'{grid}') OR startsWith(tx_loc,'{grid}'))
                     ORDER BY time DESC LIMIT 5000 FORMAT JSON
                     """;
-                jobs.Add(ReadWspr("https://db1.wspr.live/?query="+Uri.EscapeDataString(query)));
+                Add(ReadWspr(token,"https://db1.wspr.live/?query="+Uri.EscapeDataString(query)));
             }
             if (enabled.Noaa)
-                jobs.Add(ReadKp());
+                Add(ReadKp(token));
             if (enabled.Pota)
             {
-                jobs.Add(Fetch("POTA","https://api.pota.app/spot/activator",1,body => ParsePota(body,time.GetUtcNow())));
-                jobs.Add(Fetch("POTA schedule","https://api.pota.app/activation",15,ParseSchedule));
+                Add(Fetch(token,"POTA","https://api.pota.app/spot/activator",1,body => ParsePota(body,time.GetUtcNow())));
+                Add(Fetch(token,"POTA schedule","https://api.pota.app/activation",15,ParseSchedule));
             }
             if (enabled.Cluster)
-                jobs.Add(Fetch("DX Cluster","https://api.g7vrd.co.uk/spots/recent?seconds=1800",2,ParseCluster));
+                Add(Fetch(token,"DX Cluster","https://api.g7vrd.co.uk/spots/recent?seconds=1800",2,ParseCluster));
             if (enabled.Calendar)
-                jobs.Add(Fetch("HamDXMap","https://hamdxmap.com/en/expeditions/calendar.ics",1440,Expedition.Parse));
+                Add(Fetch(token,"HamDXMap","https://hamdxmap.com/en/expeditions/calendar.ics",1440,Expedition.Parse));
             if (enabled.Rbn)
             {
                 const string rbn = "https://activities.carrierwave.app/v1/rbn/spots?limit=500";
-                var sample = Fetch("RBN sample",rbn,1,ParseRbn);
-                jobs.Add(sample);
-                if (s.Call != "")
-                {
-                    // Check the sample response before making a second request to the same host.
-                    await sample;
-                    jobs.Add(Fetch("RBN station",rbn+"&call="+Uri.EscapeDataString(s.Call),3,ParseRbn));
-                }
+                // The per-host gate serializes these requests and checks service-wide pauses.
+                Add(Fetch(token,"RBN sample",rbn,1,ParseRbn));
+                if (s.Call != "") Add(Fetch(token,"RBN station",rbn+"&call="+Uri.EscapeDataString(s.Call),3,ParseRbn));
             }
-            var feeds = (await Task.WhenAll(jobs)).ToList();
-            feeds.InsertRange(0,await snapshots);
             if (enabled.Log)
-                feeds.Add(log == null ? new("WSJT-X",DateTimeOffset.UtcNow,[],"No log") : LogFile.Read(log));
-            return feeds;
+                Add(Task.Run(() => log == null ? new Feed("WSJT-X",time.GetUtcNow(),[],"No log") : LogFile.Read(log,token),token));
+            // Drain every job before the next session can reuse shared deadlines and caches.
+            return (await Task.WhenAll(jobs)).SelectMany(batch => batch).ToList();
         }
         finally { gate.Release(); }
     }
 
     // The limit applies to the whole PSK service. Read() holds the scan gate while
     // this rotation picks one due URL. Pending lookups never sleep on the UI scan.
-    async Task<Feed[]> ReadPsk(Selection s,string[] targets,bool liveHealthy)
+    async Task<Feed[]> ReadPsk(Selection s,string[] targets,bool liveHealthy,CancellationToken token)
     {
         const int interval = 5;
         var grid = s.Grid[..4];
@@ -121,7 +124,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 {
                     pskNext = now.AddMinutes(interval);
                     SaveStamp(stamp,pskNext);
-                    var response = await Fetch(first.Name,first.Url,interval,ParsePsk);
+                    var response = await Fetch(token,first.Name,first.Url,interval,ParsePsk);
                     // Only DNS failures prove that no HTTP request was transmitted.
                     var deadline = time.GetUtcNow().AddMinutes(interval);
                     pskNext = response.NextCheck ?? deadline;
@@ -203,7 +206,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         file.Flush();
     }
 
-    async Task<Feed> ReadWspr(string url)
+    async Task<Feed> ReadWspr(CancellationToken token,string url)
     {
         var now = time.GetUtcNow();
         if (wsprNext > now)
@@ -212,7 +215,8 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             return new Feed("WSPR",default,[],"Queued")
             { NextCheck=wsprNext, Detail="New filters will apply on the next WSPR poll." };
         }
-        var feed = await Fetch("WSPR",url,5,ParseWspr);
+        wsprNext = now.AddMinutes(5);
+        var feed = await Fetch(token,"WSPR",url,5,ParseWspr);
         // Changing the grid or band filter creates a different URL on the same database.
         if (feed.RetryKind=="Connection")
         {
@@ -234,17 +238,17 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         1 => 30, 2 => 60, 3 => 120, _ => 300
     });
 
-    async Task<Feed> Fetch(string name,string url,int minutes,Func<string,Feed> parse)
+    async Task<Feed> Fetch(CancellationToken token,string name,string url,int minutes,Func<string,Feed> parse)
     {
         // Serialize endpoints on the same host so they share probes and Retry-After deadlines.
         var host = new Uri(url).Host;
         var hostGate = hostGates.GetOrAdd(host,_ => new SemaphoreSlim(1,1));
-        await hostGate.WaitAsync();
-        try { return await FetchOnHost(name,url,host,minutes,parse); }
+        await hostGate.WaitAsync(token);
+        try { return await FetchOnHost(token,name,url,host,minutes,parse); }
         finally { hostGate.Release(); }
     }
 
-    async Task<Feed> FetchOnHost(string name,string url,string host,int minutes,Func<string,Feed> parse)
+    async Task<Feed> FetchOnHost(CancellationToken token,string name,string url,string host,int minutes,Func<string,Feed> parse)
     {
         var now = time.GetUtcNow();
         if (cache.TryGetValue(url,out var hit) && hit.NextCheck > now) return hit;
@@ -269,7 +273,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         if (recovery.TryGetValue(host,out var pending))
         {
             if (pending.Due > now) return Offline(pending);
-            if (pending.Kind == "DNS" && !await (dnsProbe ?? DnsFallback.Shared.Probe)(host,usePublicDns))
+            if (pending.Kind == "DNS" && !await (dnsProbe != null ? dnsProbe(host,usePublicDns).WaitAsync(token) : DnsFallback.Shared.Probe(host,usePublicDns,token)))
                 return FailedConnection("DNS");
         }
 
@@ -296,7 +300,8 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 if (previous.Tag != null) request.Headers.IfNoneMatch.Add(previous.Tag);
                 request.Headers.IfModifiedSince = previous.Modified;
             }
-            using var response = await (usePublicDns ? fallbackHttp : systemHttp).SendAsync(request);
+            token.ThrowIfCancellationRequested();
+            using var response = await (usePublicDns ? fallbackHttp : systemHttp).SendAsync(request,token);
             recovery.TryRemove(host,out _);
             if (response.StatusCode == System.Net.HttpStatusCode.NotModified && hit?.LastSuccess != null)
             {
@@ -319,14 +324,14 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 return Failure(code == 429 ? "Rate limited" : $"HTTP {code}",
                     code == 429 ? "Request limit reached." : "Service returned an error.",when,code is >= 500 and < 600);
             }
-            var body = await response.Content.ReadAsStringAsync();
+            var body = await response.Content.ReadAsStringAsync(token);
             var result = parse(body);
             var received = time.GetUtcNow();
             validators[url] = (response.Content.Headers.LastModified,response.Headers.ETag);
             return cache[url] = result with { Name=name,Checked=received,LastSuccess=received,
                 NextCheck=NextPoll(response,received,minutes) };
         }
-        catch (OperationCanceledException) { return Failure("Timeout","No response within 10 seconds."); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return Failure("Timeout","No response within 10 seconds."); }
         catch (HttpRequestException e)
         {
             if (e.HttpRequestError == HttpRequestError.NameResolutionError || DnsFallback.LookupFailed(e))
@@ -505,9 +510,9 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         return new("",default,items);
     }
 
-    async Task<Feed> ReadKp()
+    async Task<Feed> ReadKp(CancellationToken token)
     {
-        var primary = await Fetch("NOAA","https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",10,
+        var primary = await Fetch(token,"NOAA","https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json",10,
             body => ParseKp(body,time.GetUtcNow()));
         if (primary.Status == "OK" && primary.CurrentKp(time.GetUtcNow()) != null) return primary;
 
@@ -515,12 +520,12 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         var attempts = new List<Feed> { primary };
         if (primary.Status is not ("Offline" or "Timeout" or "Rate limited"))
         {
-            var estimate = await Fetch("NOAA 1-minute estimate","https://services.swpc.noaa.gov/json/planetary_k_index_1m.json",10,
+            var estimate = await Fetch(token,"NOAA 1-minute estimate","https://services.swpc.noaa.gov/json/planetary_k_index_1m.json",10,
                 body => ParseKp(body,time.GetUtcNow(),"estimated_kp"));
             attempts.Add(estimate);
         }
         if (!attempts.Any(f => f.Status == "OK" && f.CurrentKp(time.GetUtcNow()) != null))
-            attempts.Add(await Fetch("W5MMW","https://solar.w5mmw.net/solar.json",10,ParseSolar));
+            attempts.Add(await Fetch(token,"W5MMW","https://solar.w5mmw.net/solar.json",10,ParseSolar));
 
         var now = time.GetUtcNow();
         var selected = attempts.Where(f => f.CurrentKp(now) != null)
@@ -577,7 +582,7 @@ static class LogFile
             Path.Combine(home,"Library","Application Support","WSJT-X","ALL.TXT") }.FirstOrDefault(File.Exists);
     }
 
-    public static Feed Read(string path)
+    public static Feed Read(string path,CancellationToken token=default)
     {
         try
         {
@@ -590,6 +595,7 @@ static class LogFile
             DateTimeOffset? latest = null;
             while (reader.ReadLine() is {} line)
             {
+                token.ThrowIfCancellationRequested();
                 if (Parse(line) is not {} p) continue;
                 if (p.Time <= now.AddMinutes(1) && (latest == null || p.Time > latest)) latest=p.Time;
                 if (p.Time >= now.AddMinutes(-30)) items.Add(p);
