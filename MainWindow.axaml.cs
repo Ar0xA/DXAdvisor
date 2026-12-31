@@ -39,7 +39,7 @@ public partial class MainWindow : Window
     string? scanError;
     bool busy, collecting;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
-    readonly Dictionary<string,DateTimeOffset> notified = new();
+    readonly NotificationQueue notifications = new();
     Settings saved = new Settings(Example with { Grid="", Call="", Watch=[], Demo=false },"",true).WithExamples();
     Settings? current;
 
@@ -87,7 +87,7 @@ public partial class MainWindow : Window
         {
             if (current == null || current.Station.Demo || current.Notifications == Notify.IsChecked) return;
             current = saved = saved with { Notifications = Notify.IsChecked == true };
-            if (!saved.Notifications) DismissToast();
+            if (!saved.Notifications) { notifications.Clear(); DismissToast(); }
             Persist();
         };
         timer.Tick += (_,_) => Refresh();
@@ -260,7 +260,7 @@ public partial class MainWindow : Window
         busy = collecting = false;
         generation++;
         Subscribe(settings,DateTimeOffset.UtcNow,true);
-        if (settings.Station.Demo) notified.Clear();
+        notifications.Clear(settings.Station.Demo);
         ExpeditionAlerts.IsChecked = settings.Options.Popups.Expeditions;
         Notify.IsChecked = settings.Notifications;
         Notify.IsEnabled = !settings.Station.Demo;
@@ -500,22 +500,28 @@ public partial class MainWindow : Window
     {
         var config = current!;
         var rules = config.Options.Popups;
-        if (Notify.IsChecked != true || rules.Quiet(data.Now.LocalDateTime.TimeOfDay)) return;
-        foreach (var key in notified.Where(x => x.Value <= data.Now.AddMinutes(-rules.RepeatMinutes)).Select(x => x.Key).ToArray())
-            notified.Remove(key);
-        var fresh = data.Notifications.Where(p => p.Spot.Time >= data.Now.AddMinutes(-rules.MaxAgeMinutes) &&
-            rules.AllowsReceiver(p,config.Station.Grid) && rules.Reason(p) != null &&
-            notified.TryAdd($"{p.AlertCall}:{p.Band}:{p.Spot.Mode}",data.Now)).ToList();
-        if (fresh.Count == 0) return;
-        var first = fresh[0];
-        DismissToast();
+        if (Notify.IsChecked != true || rules.Quiet(data.Now.LocalDateTime.TimeOfDay))
+        {
+            notifications.Clear();
+            return;
+        }
+        notifications.Update(data,rules,config.Station.Grid);
+        ShowNextToast();
+    }
+
+    void ShowNextToast()
+    {
+        if (closed || !IsEnabled || current == null || current.Station.Demo || Notify.IsChecked != true ||
+            popup != null || InlineToast.IsVisible) return;
+        var rules = current.Options.Popups;
+        var now = DateTimeOffset.UtcNow;
+        if (rules.Quiet(now.LocalDateTime.TimeOfDay) || notifications.Next(now,rules) is not {} first) return;
         var title = Label(first.Message,0,true);
         title.FontSize = 15;
         var reason = Label(rules.Reason(first)!,0,true,"#007462");
         reason.TextWrapping = TextWrapping.Wrap;
         reason.MaxLines = 2;
-        var more = fresh.Count switch { 1 => "", 2 => "   +1 more spot", _ => $"   +{fresh.Count-1} more spots" };
-        var details = Label($"{Details(first,true)}   ·   {first.Direction}{more}",0);
+        var details = Label($"{Details(first,true)}   ·   {first.Direction}",0);
         details.TextWrapping = TextWrapping.Wrap;
         var content = new StackPanel { Margin=new Thickness(12,9),Spacing=3,Children =
         {
@@ -559,9 +565,12 @@ public partial class MainWindow : Window
             InlineToast.Child = content;
             InlineToast.IsVisible = true;
         }
+        notifications.Presented(now);
         DispatcherTimer.RunOnce(() =>
         {
-            if (popup == toast || InlineToast.Child == content) DismissToast();
+            if (popup != toast && InlineToast.Child != content) return;
+            DismissToast();
+            ShowNextToast();
         },TimeSpan.FromSeconds(rules.DurationSeconds));
     }
 }

@@ -74,6 +74,19 @@ static class StabilityChecks
         check(history.Snapshot(now.AddMinutes(31)).Count==0 && !history.Incomplete(now.AddMinutes(31)),
             "out-of-order live reports expire and history warning clears");
         CheckCancellation(station,check).GetAwaiter().GetResult();
+        var queue = new NotificationQueue();
+        var batch = Analyze(spot,spot with { Tx="K2ABC" });
+        var rules = new PopupRules();
+        queue.Update(batch,rules,station.Grid);
+        var first = queue.Next(now,rules)!;
+        queue.Presented(now);
+        queue.Update(batch,rules,station.Grid);
+        check(queue.Next(now,rules) is {} second && first.AlertCall!=second.AlertCall,
+            "only the displayed call enters notification cooldown");
+        check(queue.Next(now.AddMinutes(11),rules)==null,"queued spots expire before presentation");
+        queue.Update(batch,rules,station.Grid);
+        queue.Update(Analyze(),rules,station.Grid);
+        check(queue.Next(now,rules)==null,"withdrawn notifications leave the queue");
         // Next check
     }
 }
