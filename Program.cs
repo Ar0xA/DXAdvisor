@@ -45,6 +45,23 @@ record Spot(DateTimeOffset Time, double MHz, string Mode, string Tx, string Rx,
             string TxGrid = "", string RxGrid = "", int? Snr = null, string Source = "PSK Reporter", string? Park = null,
             DateTimeOffset? Expires = null, bool CqPota = false, string ParkGrid = "", bool InferredMode = false)
 {
+    public (string Tx,string Rx,string Mode,long Second,double MHz) Key =>
+        (Tx,Rx,Mode,Time.ToUnixTimeSeconds(),Math.Round(MHz,3));
+
+    public Spot Merge(Spot other)
+    {
+        // Prefer direct observations, then local decodes and the more complete record.
+        static int Quality(Spot p) => (p.InferredMode ? 0 : 8) + (p.Source == "WSJT-X" ? 4 : 0) +
+            (Radio.Position(p.RxGrid) != null ? 2 : 0) + (Radio.Position(p.TxGrid) != null ? 1 : 0);
+        static string Grid(string first,string second) => Radio.Position(first)==null ||
+            (second.Length>first.Length && second.StartsWith(first,StringComparison.Ordinal) && Radio.Position(second)!=null)
+            ? second : first;
+        var (best,extra) = Quality(other)>Quality(this) ? (other,this) : (this,other);
+        return best with { TxGrid=Grid(best.TxGrid,extra.TxGrid), RxGrid=Grid(best.RxGrid,extra.RxGrid),
+            Snr=best.Snr ?? extra.Snr, Park=best.Park ?? extra.Park, CqPota=best.CqPota || extra.CqPota,
+            ParkGrid=Grid(best.ParkGrid,extra.ParkGrid) };
+    }
+
     public bool Recent(DateTimeOffset now) => Feed.Recent(Time,now) && (Expires == null || now < Expires);
 }
 record PathReport(Spot Spot, string Band, string Station, string Direction, int? Km, bool Watch, bool Dx, bool VhfDistance,
@@ -183,8 +200,8 @@ static class Radio
     {
         var interests = new Interests(preferences ?? new(),feeds,now);
         var paths = ResolveCluster(feeds,now)
-            .OrderByDescending(p => p.Time).ThenBy(p => p.InferredMode)
-            .DistinctBy(p => (p.Tx,p.Rx,p.Mode,p.Time.ToUnixTimeSeconds(),Math.Round(p.MHz,3)))
+            .GroupBy(p => p.Key).Select(group => group.Aggregate((a,b) => a.Merge(b)))
+            .OrderByDescending(p => p.Time)
             .Select(p => Classify(s,p,interests)).OfType<PathReport>().ToList();
         var kp = feeds.Select(f => f.CurrentKp(now)).FirstOrDefault(k => k.HasValue);
         var byBand = paths.Where(p => p.Direction != "Global" && !p.Spot.InferredMode).ToLookup(p => p.Band);

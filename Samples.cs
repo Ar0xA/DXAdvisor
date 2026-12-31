@@ -349,6 +349,7 @@ static class Checks
             !DXAdvisor.WatchEntries.Parse("invalid!",out _,out _) &&
             new DXAdvisor.WatchEntries([],[]).Apply(firstRun).WithExamples().Options.Rare.Length == 0,
             "editable watchlist, rare examples and persistent removal");
+        StabilityChecks.Run(Check);
         CheckDns(now,Check);
         CheckRecovery(s,now,Check);
         CheckSources(s,psk,now,Check);
