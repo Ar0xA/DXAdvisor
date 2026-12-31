@@ -52,6 +52,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         Title = "DX Advisor "+Updates.Installed;
         SetupCards();
+        SetupWindowPlacement();
         RankBy.SelectionChanged += (_,_) => RenderBands();
         OpenOptions.Click += async (_,_) => await Options(false);
         EditWatch.Click += async (_,_) =>
@@ -474,7 +475,7 @@ public partial class MainWindow : Window
         var reason = Label(rules.Reason(first)!,0,true,"#007462");
         reason.TextWrapping = TextWrapping.Wrap;
         reason.MaxLines = 2;
-        var more = fresh.Count > 1 ? $"   +{fresh.Count-1} more spots" : "";
+        var more = fresh.Count switch { 1 => "", 2 => "   +1 more spot", _ => $"   +{fresh.Count-1} more spots" };
         var details = Label($"{Details(first,true)}   ·   {first.Direction}{more}",0);
         details.TextWrapping = TextWrapping.Wrap;
         var content = new StackPanel { Margin=new Thickness(12,9),Spacing=3,Children =
@@ -491,13 +492,22 @@ public partial class MainWindow : Window
             Topmost=true,CanResize=false,WindowStartupLocation=WindowStartupLocation.Manual,
             Content=content
         };
-        // Measure before mapping so the lower edge stays anchored even when a label wraps.
+        // Choose the width first, then let the final wrapped text determine the height.
         content.Measure(new Size(380,double.PositiveInfinity));
-        toast.Width = Math.Clamp(Math.Ceiling(content.DesiredSize.Width),300,380);
-        toast.Height = Math.Ceiling(content.DesiredSize.Height);
+        toast.Width = toast.MinWidth = toast.MaxWidth = Math.Clamp(Math.Ceiling(content.DesiredSize.Width),300,380);
+        toast.SizeToContent = SizeToContent.Height;
         if ((Screens.ScreenFromWindow(this) ?? Screens.Primary) is {} screen)
-            toast.Position = new PixelPoint(screen.WorkingArea.Right-(int)((toast.Width+16)*screen.Scaling),
-                screen.WorkingArea.Bottom-(int)((toast.Height+16)*screen.Scaling));
+        {
+            void Anchor(Size size)
+            {
+                var position = new PixelPoint(screen.WorkingArea.Right-(int)Math.Round((size.Width+16)*screen.Scaling),
+                    screen.WorkingArea.Bottom-(int)Math.Round((size.Height+16)*screen.Scaling));
+                if (toast.Position != position) toast.Position = position;
+            }
+            content.Measure(new Size(toast.Width,double.PositiveInfinity));
+            Anchor(new Size(toast.Width,content.DesiredSize.Height));
+            toast.SizeChanged += (_,e) => Anchor(e.NewSize);
+        }
         if (PassiveToast.Prepare(toast))
         {
             popup = toast;

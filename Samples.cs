@@ -278,6 +278,12 @@ static class Checks
         var restored = System.Text.Json.JsonSerializer.Deserialize<DXAdvisor.Settings>(original)!;
         Check(restored.Options.Valid() && restored.Layout.Valid() &&
             !new DXAdvisor.CardLayout("002").Valid(),"legacy settings and layout checks");
+        var placement = new DXAdvisor.WindowPlacement(-1500,120,950,650,true);
+        Check(placement.Fit(new(-1920,0,1920,1080),1.25,new(830,565))==placement &&
+            placement.Fit(new(0,0,1600,1000),1.25,new(830,565)) is { X:0,Y:120,Maximized:true },
+            "window placement preserves negative monitor coordinates and recovers from a missing display");
+        Check(new DXAdvisor.WindowPlacement(3500,2500,2400,1600,false).Fit(new(0,0,1600,1000),1.25,new(830,565))
+            is { X:0,Y:0,Width:1280,Height:800 },"window fits the scaled work area after a resolution change");
         var miles = DistanceUnit.Miles;
         Check(restored.Options.Unit == DistanceUnit.Kilometers && miles.FromKm(4000) == 2485 &&
             miles.TryRead("186",300,out var same) && same == 300 &&

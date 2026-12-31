@@ -23,6 +23,8 @@ The overall score counts each remote call once per group across modes, using its
 
 **Spot alerts** shows the reporting receiver and grid when available. Distance alerts compare the reported path with your band limit. A distant 2m or 70cm spot describes a recent path. One report cannot predict the next opening.
 
+The main window remembers its size, position and maximized state between sessions. If the previous monitor is disconnected, the window moves onto an available display.
+
 Drag a dotted handle to swap cards. Drag a divider to resize. Use **Options → Cards → Reset all cards** to restore the initial layout.
 
 ## Watch a station
