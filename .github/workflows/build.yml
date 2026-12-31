@@ -1,0 +1,66 @@
+name: Desktop builds
+
+on:
+  push:
+    branches: [main]
+    tags: ['0.*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build and test ${{ matrix.rid }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            rid: linux-x64
+          - os: windows-2022
+            rid: win-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      RID: ${{ matrix.rid }}
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish self-contained desktop app
+        run: >-
+          dotnet publish DXAdvisor.csproj -c Release -r ${{ matrix.rid }}
+          --self-contained true -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=None -o package
+
+      - name: Test and package Linux
+        if: runner.os == 'Linux'
+        run: |
+          ./package/DXAdvisor --self-test
+          cp LICENSE readme.md package/
+          mkdir dist
+          tar -czf "dist/DXAdvisor-$RID.tar.gz" -C package .
+
+      - name: Test and package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $test = Start-Process -FilePath ./package/DXAdvisor.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Self-test failed with code $($test.ExitCode)" }
+          Copy-Item LICENSE, readme.md -Destination package
+          New-Item -ItemType Directory -Path dist
+          Compress-Archive -Path package/* -DestinationPath "dist/DXAdvisor-$env:RID.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DXAdvisor-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0

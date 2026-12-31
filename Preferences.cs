@@ -1,0 +1,138 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+record Sources(bool Live = true, bool Psk = true, bool Wspr = true, bool Noaa = true,
+    bool Rbn = true, bool Log = true, bool Calendar = true);
+
+enum ReceiverScope { Anywhere, MyGrid, Nearby }
+
+record PopupRules(bool Watch = true, bool Rare = true, bool Expeditions = true, bool Events = true,
+    bool Dx = true, bool TwoMeters = true, bool SeventyCm = true, int RepeatMinutes = 30,
+    int MaxAgeMinutes = 10, int DurationSeconds = 10, TimeSpan? QuietFrom = null, TimeSpan? QuietUntil = null,
+    ReceiverScope Scope = ReceiverScope.Anywhere, int RadiusKm = 180, bool TakeFocus = true)
+{
+    public bool Valid() => Enum.IsDefined(Scope) && RadiusKm is >= 1 and <= 500 &&
+        RepeatMinutes is >= 1 and <= 1440 && MaxAgeMinutes is >= 1 and <= 30 &&
+        DurationSeconds is >= 3 and <= 60 && ((QuietFrom == null && QuietUntil == null) ||
+        (QuietFrom >= TimeSpan.Zero && QuietUntil >= TimeSpan.Zero && QuietFrom < TimeSpan.FromDays(1) &&
+         QuietUntil < TimeSpan.FromDays(1) && QuietFrom != QuietUntil));
+
+    public bool Quiet(TimeSpan time) => QuietFrom < QuietUntil ? time >= QuietFrom && time < QuietUntil :
+        time >= QuietFrom || time < QuietUntil;
+
+    public bool AllowsReceiver(PathReport p, string grid) => p.Direction == "I heard" || Scope switch
+    {
+        ReceiverScope.MyGrid => p.Spot.RxGrid.StartsWith(grid[..4],StringComparison.Ordinal) &&
+            Radio.Position(p.Spot.RxGrid) != null,
+        ReceiverScope.Nearby => Radio.Distance(grid,p.Spot.RxGrid) <= RadiusKm,
+        _ => true
+    };
+
+    public string? Reason(PathReport p)
+    {
+        if (Rare && p.Rare) return p.RareLabel == "" ? "Rare station" : "Rare · "+p.RareLabel;
+        if (Watch && p.Watch) return "Watchlist";
+        if (Expeditions && p.Expedition) return "DXpedition · "+p.Destination;
+        if (Events && p.SpecialEvent) return "US 1×1 special event";
+        if (p.VhfDistance && (p.Band == "2m" ? TwoMeters : SeventyCm)) return p.DistanceReason;
+        if (Dx && p.Dx) return p.DistanceReason;
+        return null;
+    }
+}
+
+record RareStation(string Call, string Label)
+{
+    public bool Valid() => Call is { Length: >= 2 and <= 19 } && Label is { Length: <= 48 } &&
+        Regex.IsMatch(Call, @"\A[A-Z0-9/]{2,18}\*?\z") && Call.Any(char.IsLetter) &&
+        (Call.EndsWith('*') || Call.Any(char.IsDigit)) && !Label.Any(char.IsControl);
+}
+
+record Preferences
+{
+    public Sources Sources { get; init; } = new();
+    public PopupRules Popups { get; init; } = new();
+    public RareStation[] Rare { get; init; } = [];
+    public Dictionary<string,int> Distances { get; init; } = new();
+    public int Minimum(string band, int fallback) =>
+        Distances.GetValueOrDefault(band,band is "2m" or "70cm" ? 300 : fallback);
+    public bool Valid() => Sources != null && Popups?.Valid() == true && Rare is { Length: <= 100 } &&
+        Distances != null && Distances.All(x => Radio.Bands.ContainsKey(x.Key) && x.Value is >= 0 and <= 20000) &&
+        Rare.All(r => r?.Valid() == true) && Rare.DistinctBy(r => r.Call).Count() == Rare.Length;
+
+    public string[] Targets(Selection station, IEnumerable<Expedition> active) =>
+        station.Watch.Concat(Rare.Select(r => r.Call)).Concat(active.Select(x => x.Call))
+            .Where(c => !c.Contains('*')).Distinct().ToArray();
+}
+
+record Expedition(string Call, string Location, DateOnly Start, DateOnly End)
+{
+    public bool Active(DateOnly utc) => Start <= utc && utc < End;
+
+    public static Feed Parse(string text)
+    {
+        if (!text.Contains("BEGIN:VCALENDAR") || !text.Contains("END:VCALENDAR")) throw new FormatException();
+        List<Expedition> events = [];
+        var lines = text.Replace("\r","").Replace("\n ","").Replace("\n\t","").Split('\n');
+        string summary = "", start = "", end = "";
+        static bool Date(string value, out DateOnly result) =>
+            DateOnly.TryParseExact(value[..Math.Min(value.Length,8)],"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out result);
+        foreach (var line in lines)
+        {
+            if (line == "BEGIN:VEVENT") { summary = start = end = ""; continue; }
+            if (line == "END:VEVENT")
+            {
+                if (!Date(start,out var from) || !Date(end,out var until) || until <= from) continue;
+                var parts = summary.Split([" – "," — "," - "],2,StringSplitOptions.TrimEntries);
+                if (parts.Length != 2) continue;
+                foreach (var call in parts[0].ToUpperInvariant().Split(new char[] {',',' ',';'},StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (Regex.IsMatch(call,@"\A[A-Z0-9/]{3,18}\z") && call.Any(char.IsLetter) && call.Any(char.IsDigit))
+                        events.Add(new(call,parts[1].Replace(@"\,",","),from,until));
+                }
+                continue;
+            }
+            int colon = line.IndexOf(':');
+            if (colon < 1) continue;
+            string value = line[(colon+1)..].Trim();
+            switch (line[..colon].Split(';')[0])
+            {
+                case "SUMMARY": summary = value; break;
+                case "DTSTART": start = value; break;
+                case "DTEND": end = value; break;
+            }
+        }
+        if (events.Count == 0 && text.Contains("BEGIN:VEVENT")) throw new FormatException();
+        return new("HamDXMap",default,[],Calendar:events);
+    }
+
+    public static Expedition[] ActiveCalls(IEnumerable<Feed> feeds, DateTimeOffset now) =>
+        feeds.Where(f => f.CalendarValid(now)).SelectMany(f => f.Calendar ?? []).Where(e => e.Active(DateOnly.FromDateTime(now.UtcDateTime)))
+            .DistinctBy(e => e.Call).OrderBy(e => e.Call).ToArray();
+}
+
+// Build the exact-call lookup once per scan, including only currently scheduled expeditions.
+sealed class Interests
+{
+    public Preferences Options { get; }
+    readonly Dictionary<string,string> rare;
+    readonly RareStation[] prefixes;
+    readonly Dictionary<string,string> expeditions;
+    public Interests(Preferences options, IEnumerable<Feed> feeds, DateTimeOffset now)
+    {
+        Options = options;
+        rare = options.Rare.Where(r => !r.Call.EndsWith('*')).ToDictionary(r => r.Call,r => r.Label);
+        prefixes = options.Rare.Where(r => r.Call.EndsWith('*')).OrderByDescending(r => r.Call.Length).ToArray();
+        expeditions = Expedition.ActiveCalls(feeds,now).ToDictionary(e => e.Call,e => e.Location);
+    }
+
+    public string? RareLabel(string call)
+    {
+        if (rare.TryGetValue(call,out var label)) return label;
+        return prefixes.FirstOrDefault(r => call.StartsWith(r.Call[..^1],StringComparison.Ordinal))?.Label;
+    }
+
+    public string? Destination(string call) => expeditions.GetValueOrDefault(call);
+
+    public static bool Special(string call) => call.Length == 3 && call[0] is 'K' or 'W' or 'N' &&
+        char.IsAsciiDigit(call[1]) && char.IsAsciiLetterUpper(call[2]) && call[2] != 'X';
+}

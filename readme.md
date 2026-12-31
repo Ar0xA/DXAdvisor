@@ -1,0 +1,60 @@
+# DX Advisor 0.1b
+
+DX Advisor is a small C# and Avalonia desktop app for amateur radio operators. Enter your Maidenhead locator and it ranks your chosen bands by recent activity around you. You can compare bands while your radio listens on just one.
+
+## Get started
+
+Download the [Windows or Linux x64 build](https://github.com/Ar0xA/DXAdvisor/releases/tag/0.1b). Both packages include .NET 8.
+
+- **Windows** — Extract the ZIP and open `DXAdvisor.exe`.
+- **Linux** — Extract the tarball and run `./DXAdvisor` from the extracted directory. The desktop needs X11 or XWayland and the usual font and X11 libraries.
+
+Choose **Try sample** for a simulated dashboard. For live monitoring, enter a four- or six-character grid, select your bands and modes, and choose **Start monitoring**. Add your callsign to see who reports your signal. Select the WSJT-X `ALL.TXT` log to include your local decodes. A blank path enables automatic detection.
+
+## Reading the dashboard
+
+The highest-ranked band appears at the top with its busiest reported mode. Area activity contributes up to 72 points, WSPR paths up to 20, and personal reports up to 8. Each remote call counts once per group and band. Newer observations carry more weight. A score measures relative evidence for propagation, not a probability of completing a contact.
+
+**Spot alerts** shows the reporting receiver and grid when available. Distance alerts compare the reported path with your band limit. A distant 2m or 70cm spot describes a recent path. One report cannot predict the next opening.
+
+Drag a dotted handle to swap cards. Drag a divider to resize. Use **Options → Cards → Reset all cards** to restore the initial layout.
+
+## Watch a station
+
+Open **Watchlist** on the dashboard and enter calls or prefixes. For example, each of these lines is a separate entry.
+
+```text
+K1ABC
+3Y0*
+4U1UN | United Nations HQ
+DP0GVN | Antarctica
+```
+
+A label after `|` marks a Rare station. Exact calls get live worldwide monitoring through PSK Reporter. Prefixes match reports received by the app. **DXpedition alerts** watches calls from the current calendar and requires a recent matching report.
+
+Under **Options → Pop-ups**, choose which spots qualify, set quiet hours, and control repeat intervals and keyboard focus. **My own grid** uses the receiver’s four-character square. **Nearby** uses a radius around your locator. Both accept your own decodes. **Options → Distances** sets thresholds per band in kilometres. Use `0` to disable a band’s distance trigger.
+
+## Sources and privacy
+
+Open **Sources & scoring** or **Check sources** to see last checks, successful responses, observation times, and retry times in UTC. Reports expire after 30 minutes. DX Advisor excludes Kp measurements older than six hours and calendar downloads older than twelve hours. You can switch each source on or off in **Options → Sources**.
+
+- [PSK Reporter](https://pskreporter.info/) by Philip Gladstone supplies recent decodes. Tom Fanning M0LTE provides the [live stream](https://mqtt.pskreporter.info/). The app uses your grid and selected calls for queries and subscriptions.
+- [WSPR.live](https://wspr.live/) provides beacon paths for your grid. PSK Reporter can also supply WSPR reports.
+- The [Reverse Beacon Network](https://www.reversebeacon.net/) via [Carrier Wave](https://carrierwave.app/) supplies a recent sample and reports for your callsign.
+- [NOAA SWPC](https://www.swpc.noaa.gov/products/planetary-k-index) supplies the planetary Kp index. [HamDXMap](https://hamdxmap.com/en/expeditions/calendar) supplies the DXpedition calendar.
+- WSJT-X decodes are read locally. Your preferences, watchlist, and card layout are stored in `DXAdvisor/station.json` under your local application data directory.
+
+## Build from source
+
+Install the .NET 8 SDK. From the project directory, run the offline checks and launch the app.
+
+```sh
+dotnet run -c Release -- --self-test
+dotnet run -c Release
+```
+
+[GitHub Actions](https://github.com/Ar0xA/DXAdvisor/actions/workflows/build.yml) publishes and runs the checks on Windows x64 and Linux x64. Each successful job uploads its package as a workflow artifact.
+
+## License
+
+DX Advisor is released under the [MIT License](LICENSE).

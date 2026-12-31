@@ -1,0 +1,212 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DXAdvisor.MainWindow" Title="DX Advisor 0.1b" Width="1010" Height="716"
+        MinWidth="830" MinHeight="565" Background="#F0F4F6" Foreground="#162C3A" FontSize="13">
+  <Window.Styles>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="#536877"/>
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="18,14"/>
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.header">
+      <Setter Property="Background" Value="#E6F7F2"/>
+      <Setter Property="Foreground" Value="#103A46"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.header:pointerover /template/ ContentPresenter, Button.header:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="#B4EADB"/>
+      <Setter Property="Foreground" Value="#103A46"/>
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="#006158"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter, Button.primary:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="#084A40"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="MinWidth" Value="86"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Background="#102F40" Padding="22,13">
+      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center" Margin="0,0,10,0">
+          <Rectangle Width="4" Height="8" Fill="#54E0B8"/>
+          <Rectangle Width="4" Height="15" Fill="#54E0B8"/>
+          <Rectangle Width="4" Height="23" Fill="#54E0B8"/>
+        </StackPanel>
+        <TextBlock Grid.Column="1" Text="DX Advisor" Foreground="White" FontSize="21" FontWeight="Bold" VerticalAlignment="Center"/>
+        <TextBlock Grid.Column="2" x:Name="Station" Margin="22,0" VerticalAlignment="Center" Foreground="#B4D3E1"/>
+        <Button Grid.Column="3" Classes="header" Name="ExitDemo" Content="Exit sample" IsVisible="False" Margin="0,0,10,0"/>
+        <Button Grid.Column="4" Classes="header" Name="Configure" Content="Station &amp; filters" Margin="0,0,10,0"/>
+        <Button Grid.Column="5" Classes="header" Name="OpenOptions" Content="Options…"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" Name="Dashboard" Margin="18,14" RowDefinitions="Auto,*,Auto">
+      <Border Background="#D7F3E9" CornerRadius="10" Padding="20,12">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="20">
+          <StackPanel Spacing="2">
+            <TextBlock Name="Lead" Text="BEST BAND NOW" Foreground="#11695B" FontSize="11" FontWeight="Bold" LetterSpacing="1.4"/>
+            <TextBlock Name="Best" FontSize="29" FontWeight="Bold" Foreground="#08493F"/>
+            <TextBlock Name="Reason" Foreground="#215D53" TextWrapping="Wrap"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
+            <CheckBox Name="ExpeditionAlerts" Content="DXpedition alerts" Foreground="#0D463E"
+                      ToolTip.Tip="Notify on DXpedition spots. Uses your pop-up and receiver filters."/>
+            <Button Name="EditWatch" Content="Watchlist…" VerticalAlignment="Center"/>
+          </StackPanel>
+          <StackPanel Grid.Column="2" Spacing="5" VerticalAlignment="Center">
+            <TextBlock Name="Weather" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+            <TextBlock Text="Last 30 min   /   UTC" Foreground="#215D53"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Grid Grid.Row="1" Name="Cards" Margin="0,12">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="1.13*" MinWidth="360"/>
+          <ColumnDefinition Width="12"/>
+          <ColumnDefinition Width="*" MinWidth="360"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="1.3*" MinHeight="130"/>
+          <RowDefinition Height="12"/>
+          <RowDefinition Height="*" MinHeight="130"/>
+        </Grid.RowDefinitions>
+        <GridSplitter Name="Across" Grid.Column="1" Grid.RowSpan="3" ResizeDirection="Columns"
+                      ResizeBehavior="PreviousAndNext" Background="Transparent" HorizontalAlignment="Stretch">
+          <GridSplitter.Template><ControlTemplate>
+            <Border Background="Transparent"><Border Width="4" Height="42" Background="#849CA8" CornerRadius="2"/></Border>
+          </ControlTemplate></GridSplitter.Template>
+        </GridSplitter>
+        <GridSplitter Name="Down" Grid.Row="1" Grid.Column="2" ResizeDirection="Rows"
+                      ResizeBehavior="PreviousAndNext" Background="Transparent" VerticalAlignment="Stretch">
+          <GridSplitter.Template><ControlTemplate>
+            <Border Background="Transparent"><Border Width="42" Height="4" Background="#849CA8" CornerRadius="2"/></Border>
+          </ControlTemplate></GridSplitter.Template>
+        </GridSplitter>
+        <Border Name="BandsPanel" Classes="card" Grid.RowSpan="3">
+          <Grid RowDefinitions="Auto,Auto,*,Auto">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="Band activity" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <Grid Grid.Column="1"><Border Name="BandGrip" Background="Transparent" Padding="6,3" Cursor="SizeAll" ToolTip.Tip="Drag onto another card to swap positions">
+                  <TextBlock Text="⠿" Foreground="#496171" FontSize="20" VerticalAlignment="Center"/>
+                </Border></Grid>
+            </Grid>
+            <Grid Grid.Row="1" ColumnDefinitions="52,54,*,48,51,30" Margin="0,12,22,5">
+              <TextBlock Classes="label" Text="Band"/>
+              <TextBlock Classes="label" Grid.Column="1" Text="Mode"/>
+              <TextBlock Classes="label" Grid.Column="2" Text="Rank score"/>
+              <TextBlock Classes="label" Grid.Column="3" Text="Area" HorizontalAlignment="Right"/>
+              <TextBlock Classes="label" Grid.Column="4" Text="WSPR" HorizontalAlignment="Right"/>
+              <TextBlock Classes="label" Grid.Column="5" Text="Me" HorizontalAlignment="Right"/>
+            </Grid>
+            <ScrollViewer Grid.Row="2"><StackPanel Name="Ranking" Margin="0,0,22,0"/></ScrollViewer>
+            <TextBlock Grid.Row="3" Text="Unique calls  ·  Area 72%   /   WSPR 20%   /   Me 8%" Classes="label" Margin="0,9,0,0"/>
+          </Grid>
+        </Border>
+        <Border Grid.Column="2" Name="AlertsPanel" Classes="card">
+            <Grid RowDefinitions="Auto,*">
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Name="AlertTitle" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <CheckBox Grid.Column="1" Name="Notify" Content="Pop-ups" MinWidth="0" Margin="0,0,8,0"/>
+                <Grid Grid.Column="2"><Border Name="AlertGrip" Background="Transparent" Padding="6,3" Cursor="SizeAll" ToolTip.Tip="Drag onto another card to swap positions">
+                  <TextBlock Text="⠿" Foreground="#496171" FontSize="20" VerticalAlignment="Center"/>
+                </Border></Grid>
+              </Grid>
+              <ScrollViewer Grid.Row="1"><StackPanel Name="Alerts" Margin="0,0,22,0"/></ScrollViewer>
+            </Grid>
+          </Border>
+        <Border Grid.Row="2" Grid.Column="2" Name="SignalPanel" Classes="card">
+            <Grid RowDefinitions="Auto,*">
+              <TabControl Name="Directions" Grid.RowSpan="2">
+                <TabItem Header="I heard"><ScrollViewer><StackPanel Name="Heard" Margin="0,0,22,0"/></ScrollViewer></TabItem>
+                <TabItem Header="Heard me"><ScrollViewer><StackPanel Name="Receivers" Margin="0,0,22,0"/></ScrollViewer></TabItem>
+              </TabControl>
+              <Grid HorizontalAlignment="Right" VerticalAlignment="Top"><Border Name="SignalGrip" Background="Transparent" Padding="6,3" Cursor="SizeAll" ToolTip.Tip="Drag onto another card to swap positions">
+                  <TextBlock Text="⠿" Foreground="#496171" FontSize="20" VerticalAlignment="Center"/>
+                </Border></Grid>
+            </Grid>
+        </Border>
+      </Grid>
+      <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+        <TextBlock Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#526672"/>
+        <Button Grid.Column="1" Name="ShowFeeds" Content="Sources &amp; scoring"/>
+      </Grid>
+    </Grid>
+    <ScrollViewer Grid.Row="1" Name="Setup" IsVisible="False">
+      <StackPanel Margin="24,16" Spacing="10" MaxWidth="900">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+          <TextBlock Name="SettingsTitle" Text="Station settings" FontSize="22" FontWeight="Bold" VerticalAlignment="Center"/>
+          <Button Grid.Column="1" Name="Demo" Content="Try sample" Margin="0,0,10,0"/>
+          <Button Grid.Column="2" Name="Cancel" Content="Cancel" Margin="0,0,10,0"/>
+          <Button Grid.Column="3" Name="Apply" Classes="primary" Content="Start monitoring"/>
+        </Grid>
+        <TextBlock Name="Error" Foreground="#A23516" TextWrapping="Wrap" IsVisible="False"/>
+        <Border Classes="card">
+          <StackPanel Spacing="7">
+            <Grid ColumnDefinitions="130,150,*,Auto">
+              <StackPanel Margin="0,0,10,0" Spacing="4">
+                <TextBlock Text="Grid square" Classes="label"/>
+                <TextBox Name="Locator" Watermark="JO22 / JO22AA" MaxLength="6"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Margin="0,0,10,0" Spacing="4">
+                <TextBlock Text="My callsign" Classes="label"/>
+                <TextBox Name="Callsign" Watermark="Optional" MaxLength="18"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" Margin="0,0,10,0" Spacing="4">
+                <TextBlock Text="Watch calls &amp; prefixes" Classes="label"/>
+                <TextBox Name="Watchlist" AcceptsReturn="True" TextWrapping="Wrap" Height="86"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" Padding="10,6,24,6" Watermark="4U1UN, K1ABC, 3Y0*"/>
+              </StackPanel>
+              <StackPanel Grid.Column="3" Spacing="4">
+                <TextBlock Text="DX &amp; distance" Classes="label"/>
+                <Button Name="BandLimits" Content="Distance by band…"/>
+              </StackPanel>
+            </Grid>
+            <TextBlock Text="Use one call per line or commas. Add * for a prefix, or | and a label for a Rare station. Exact calls and your grid go to enabled spot services. Prefixes match incoming reports." TextWrapping="Wrap" Foreground="#536877"/>
+          </StackPanel>
+        </Border>
+        <Border Classes="card">
+          <StackPanel Spacing="6">
+            <TextBlock Text="Bands" FontWeight="Bold" FontSize="15"/>
+            <WrapPanel Name="BandOptions"/>
+            <TextBlock Text="Modes" FontWeight="Bold" FontSize="15"/>
+            <WrapPanel Name="ModeOptions"/>
+            <TextBlock Text="WSPR reports inform propagation. Select WSPR to include them in alerts and personal lists." TextWrapping="Wrap" Foreground="#536877"/>
+          </StackPanel>
+        </Border>
+        <Border Classes="card">
+          <StackPanel Spacing="6">
+            <TextBlock Text="WSJT-X  /  ALL.TXT" FontWeight="Bold" FontSize="15"/>
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBox Name="LogPath" Watermark="Auto-detect in the WSJT-X data folder"/>
+              <Button Grid.Column="1" Name="Browse" Content="Browse…" Margin="8,0,0,0"/>
+            </Grid>
+            <TextBlock Text="Reads recent Rx lines locally every minute. A blank path uses auto-detection." Foreground="#536877"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+    <ScrollViewer Grid.Row="1" Name="Info" IsVisible="False" Margin="26,16">
+      <StackPanel Spacing="12" Margin="0,0,24,0">
+        <Button Name="Back" Content="Back to bands"/>
+        <TextBlock Text="Source status" FontSize="20" FontWeight="Bold"/>
+        <TextBlock Text="Times in UTC. Reports expire after 30 minutes, Kp after 6 hours and the DXpedition calendar after 12 hours. An empty response can simply mean a quiet band." TextWrapping="Wrap" Foreground="#485E69"/>
+        <StackPanel Name="Sources" Spacing="8"/>
+        <TextBlock Text="How bands are ranked" FontSize="18" FontWeight="Bold"/>
+        <TextBlock Name="Method" TextWrapping="Wrap" LineHeight="21"/>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</Window>

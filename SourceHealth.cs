@@ -1,0 +1,83 @@
+record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status = "OK", double? Kp = null,
+    List<Expedition>? Calendar = null)
+{
+    public DateTimeOffset? LastSuccess { get; init; }
+    public DateTimeOffset? Observed { get; init; }
+    public DateTimeOffset? NextCheck { get; init; }
+    public string Detail { get; init; } = "";
+    public int Skipped { get; init; }
+
+    public static bool Recent(DateTimeOffset time, DateTimeOffset now) =>
+        time >= now.AddMinutes(-30) && time <= now.AddMinutes(1);
+
+    public bool CalendarValid(DateTimeOffset now) =>
+        Calendar != null && (LastSuccess ?? Checked) >= now.AddHours(-12);
+
+    public double? CurrentKp(DateTimeOffset now) =>
+        Kp is >= 0 and <= 9 && (Observed ?? Checked) >= now.AddHours(-6) &&
+        (Observed ?? Checked) <= now.AddMinutes(1) ? Kp : null;
+
+    public Health HealthAt(DateTimeOffset now)
+    {
+        var success = LastSuccess ?? (Name != "PSK live" && Status == "OK" && Checked != default ? Checked : (DateTimeOffset?)null);
+        var latest = Observed;
+        int valid = 0, future = 0;
+        foreach (var spot in Spots)
+        {
+            if (spot.Time > now.AddMinutes(1)) { future++; continue; }
+            if (!latest.HasValue || spot.Time > latest) latest = spot.Time;
+            if (Recent(spot.Time,now)) valid++;
+        }
+
+        string state = Status;
+        string message = Detail;
+        bool warning = Status != "OK" && Status != "Connecting";
+        var usable = valid > 0;
+        if (Calendar != null)
+        {
+            usable = CalendarValid(now);
+            message += usable ? $"  {Expedition.ActiveCalls([this],now).Length} scheduled calls today." : "  Calendar over 12 h old. Matching paused.";
+            if (!usable && !warning) state = "Stale";
+        }
+        else if (Kp != null)
+        {
+            usable = CurrentKp(now) != null;
+            message += usable ? $"  Kp {Kp:0.0}" : "  Kp excluded from ranking.";
+            if (!usable && !warning) state = "Stale";
+        }
+        else
+        {
+            if (Status == "OK" && valid == 0)
+                state = latest != null ? "Stale" : future > 0 ? "Clock error" : "No reports";
+            if (Name == "PSK live" && Status == "OK" && (success ?? Checked) < now.AddMinutes(-3))
+                state = "Quiet";
+            else if (Name == "PSK live" && state == "No reports") state = "Listening";
+            if (valid > 0 || Status == "OK") message += $"  {valid:N0} recent reports.";
+            if (future > 0) message += $"  {future} future timestamps excluded.";
+        }
+        if (Skipped > 0) message += $"  {Skipped} invalid records skipped.";
+        if (warning && usable) message += "  Using cached data.";
+        if (warning && !usable && success != null && latest < now.AddMinutes(-30) && Kp == null) message += "  Cached reports expired.";
+        if (state == "Quiet") message += "  Connected, no recent packets.";
+        if (state == "Stale" && Calendar == null && Kp == null) message += "  No reports within 30 min.";
+        if (state == "OK" && (Skipped > 0 || future > 0)) state = "Partial";
+        if (state == "OK" && NextCheck != null && NextCheck < now.AddMinutes(-2)) state = "Overdue";
+        warning |= state is "Stale" or "Quiet" or "Partial" or "Clock error" or "Overdue";
+        if (state == "No reports") message = "No spots returned.";
+        return new(Name,state,warning,usable,Checked,success,latest,NextCheck,message.Trim());
+    }
+}
+
+record Health(string Name,string State,bool Warning,bool Usable,DateTimeOffset Checked,DateTimeOffset? Success,
+    DateTimeOffset? Latest,DateTimeOffset? Next,string Description)
+{
+    public string Times(DateTimeOffset now)
+    {
+        string Stamp(DateTimeOffset? value) => value == null || value == default(DateTimeOffset) ? "—" :
+            value.Value.UtcDateTime.Date == now.UtcDateTime.Date ? value.Value.UtcDateTime.ToString("HH:mm:ss") : value.Value.UtcDateTime.ToString("dd MMM HH:mm");
+        var check = Name == "PSK live" ? "Connection" : "Checked";
+        var ok = Name == "PSK live" ? "Last packet" : "Last success";
+        return $"{check} {Stamp(Checked)}    ·    {ok} {Stamp(Success)}    ·    Latest data {Stamp(Latest)}"+
+            (Next.HasValue ? "    ·    Next check "+Stamp(Next) : "");
+    }
+}
