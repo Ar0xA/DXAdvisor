@@ -123,7 +123,7 @@
                 </ScrollViewer>
               </Grid>
             </ScrollViewer>
-            <TextBlock Grid.Row="2" Text="Unique calls  ·  Colours compare each mode across bands" Classes="label" FontSize="11" TextWrapping="Wrap"/>
+            <TextBlock Grid.Row="2" Text="Unique calls  ·  Δ 15 min trend  ·  Hover over score for details" Classes="label" FontSize="11" TextWrapping="Wrap"/>
           </Grid>
         </Border>
         <Border Grid.Column="2" Name="AlertsPanel" Classes="card">

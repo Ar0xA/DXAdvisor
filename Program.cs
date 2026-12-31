@@ -12,9 +12,10 @@ record ModeActivity(int Calls,int Personal,DateTimeOffset Last,string Evidence)
     };
 }
 
-record BandRank(string Band, double Score, int Nearby, int Beacons, int Personal, int? Far,
+record BandRank(string Band, BandScore Breakdown, int Nearby, int Beacons, int Personal, int? Far,
     DateTimeOffset? Last, Dictionary<string,ModeActivity> Modes)
 {
+    public double Score => Breakdown.Total;
     public const string Overall = "Overall", Distance = "DX distance";
     public int Calls(string mode) => Modes.GetValueOrDefault(mode)?.Calls ?? 0;
     public double RankValue(string by) => by switch
@@ -161,35 +162,20 @@ static class Radio
         });
     }
 
-    static BandRank RankBand(string band,IEnumerable<PathReport> reports,DateTimeOffset now,double? kp)
+    static BandRank RankBand(BandEvidence evidence,BandScore score)
     {
-        double Weight(PathReport p) => Math.Pow(.5,(now-p.Spot.Time).TotalMinutes/12) *
-            (p.Km >= (Bands[band].Low >= 50 ? 300 : 1500) ? 1.25 : 1);
-        // Score each remote call once per group, even when heard on multiple modes.
-        (int Count,double Strength) Measure(IEnumerable<PathReport> rows)
-        {
-            var calls = rows.GroupBy(p => p.Station).Select(g => g.Max(Weight)).ToArray();
-            return (calls.Length,calls.Sum());
-        }
-        var regional = reports.Where(p => p.Direction.StartsWith("Nearby"));
-        var area = Measure(regional.Where(p => p.Spot.Mode != "WSPR"));
-        var beacons = Measure(regional.Where(p => p.Spot.Mode == "WSPR"));
-        var own = Measure(reports.Where(p => p.Direction is "I heard" or "Heard me"));
-        var score = 72*(1-Math.Exp(-area.Strength/10)) +
-                    20*(1-Math.Exp(-beacons.Strength/5)) +
-                    8*(1-Math.Exp(-own.Strength/4));
-        if (kp >= 5 && Bands[band].Low < 30) score *= .9;
-
+        var band = evidence.Band;
+        var reports = evidence.Reports;
         var modes = new Dictionary<string,ModeActivity>();
         foreach (var rows in reports.GroupBy(p => p.Spot.Mode))
         {
             var sources = string.Join(", ",rows.GroupBy(p => p.Spot.Source).Select(g => $"{g.Key}: {g.Count()}"));
             var latest = rows.First().Spot;
-            var evidence = $"{band} {rows.Key} reports · {sources}\nLatest: {latest.Tx} → {latest.Rx} · {latest.MHz:0.000##} MHz · {latest.Time:HH:mm} UTC";
+            var detail = $"{band} {rows.Key} reports · {sources}\nLatest: {latest.Tx} → {latest.Rx} · {latest.MHz:0.000##} MHz · {latest.Time:HH:mm} UTC";
             modes[rows.Key] = new(rows.Select(p => p.Station).Distinct().Count(),
-                rows.Where(p => p.Direction is "I heard" or "Heard me").Select(p => p.Station).Distinct().Count(),latest.Time,evidence);
+                rows.Where(p => p.Direction is "I heard" or "Heard me").Select(p => p.Station).Distinct().Count(),latest.Time,detail);
         }
-        return new(band,Math.Round(score,2),area.Count,beacons.Count,own.Count,
+        return new(band,score,evidence.Nearby,evidence.Beacons,evidence.Personal,
             reports.Max(p => p.Km),reports.FirstOrDefault()?.Spot.Time,modes);
     }
 
@@ -202,7 +188,9 @@ static class Radio
             .Select(p => Classify(s,p,interests)).OfType<PathReport>().ToList();
         var kp = feeds.Select(f => f.CurrentKp(now)).FirstOrDefault(k => k.HasValue);
         var byBand = paths.Where(p => p.Direction != "Global" && !p.Spot.InferredMode).ToLookup(p => p.Band);
-        var ranking = BandRank.Sort(s.Bands.Distinct().Select(band => RankBand(band,byBand[band],now,kp)),BandRank.Overall);
+        var evidence = s.Bands.Distinct().Select(b => new BandEvidence(b,byBand[b],now)).ToArray();
+        var peak = evidence.Select(b => b.Activity).DefaultIfEmpty().Max();
+        var ranking = BandRank.Sort(evidence.Select(b => RankBand(b,b.Score(s.Grid,peak,kp))),BandRank.Overall);
         var visible = paths.Where(p => s.Modes.Contains(p.Spot.Mode)).ToList();
         var rules = interests.Options.Popups;
         var alerts = visible.Where(p => p.Target || p.Dx || p.VhfDistance)

@@ -18,6 +18,7 @@ static class Samples
             }
         }
         Add(14.074,"FT8",19,1,"IZ2","JN45");
+        Add(14.074,"FT8",12,16,"IZ2","JN45");
         Add(14.080,"FT4",9,2,"EA3","JN11");
         Add(14.0956,"WSPR",11,2,"W2","FN20");
         Add(7.074,"FT8",14,3,"DL4","JO62");
@@ -108,13 +109,46 @@ static class Checks
         Check(BandRank.Sort(alternatives,"FT4").First().Band=="20m" &&
             BandRank.Sort(alternatives,"FT8").First().Band=="40m" &&
             BandRank.Sort(alternatives,BandRank.Distance).First().Band=="20m" &&
-            BandRank.Sort(alternatives,BandRank.Overall).First().Band=="40m",
+            BandRank.Sort(alternatives,BandRank.Overall).First().Band=="20m",
             "mode, overall and DX distance sorts can select different leaders");
         Check(forty.Modes["FT4"].Level(10)==ActivityLevel.Strong &&
             forty.Modes["FT8"].Level(30)==ActivityLevel.Moderate &&
             new ModeActivity(1,0,now,"").Level(1)==ActivityLevel.Limited,
             "mode colours compare within each column and require sufficient evidence");
+        var busyBands = new Feed("PSK live",now,[..Activity(7.074,"FT8",302),..Activity(7.0386,"WSPR",20),
+            ..Activity(14.074,"FT8",3676),..Activity(14.08,"FT4",72),..Activity(14.0956,"WSPR",5)]);
+        var busy = Radio.Analyze(modes,[busyBands],now).Ranking.ToArray();
+        Check(busy[0].Band=="20m" && busy[1].Band=="40m" && busy[0].Nearby==3676 &&
+            busy[0].Breakdown.Activity>busy[1].Breakdown.Activity && busy[1].Breakdown.Beacons<=10,
+            $"busy bands: 20m (3676 FT8, 72 FT4, 5 WSPR) {busy[0].Score} vs 40m (302 FT8, 20 WSPR) {busy[1].Score}");
+        string[] grids = ["PM95","FN42","QF56","JF96","GG66"];
+        var farCalls = Activity(7.074,"FT8",30).Select((p,i) => p with { TxGrid=grids[i%grids.Length] });
+        var dxLeader = Radio.Analyze(modes,[new("PSK",now,[..farCalls,..Activity(14.074,"FT8",500)])],now).Ranking.First();
+        Check(dxLeader.Band=="40m" && dxLeader.Breakdown is { DxCalls:30,Continents:>=4,Directions:>=3,ReachKm:>8000 },
+            "sustained DX across regions can beat much busier local activity");
+        var outlier = Radio.Analyze(modes,[new("PSK",now,[..Activity(7.074,"FT8",20),
+            new(now,7.074,"FT8","VK9XYZ","PA1RX","QF56","JO22AA")])],now).Ranking.First();
+        Check(outlier.Breakdown is { DxCalls:1,ReachKm:<1500 } && outlier.Far>10000,
+            "one exceptional report does not dominate typical reach");
+        BandRank TrendRank(int previous,int recent) => Radio.Analyze(modes,[new("PSK",now,
+            [..Activity(7.074,"FT8",previous).Select(p => p with { Time=now.AddMinutes(-20) }),
+             ..Activity(7.074,"FT8",recent)])],now).Ranking.First();
+        Check(TrendRank(5,10).Breakdown.Change==BandTrend.Rising && TrendRank(10,5).Breakdown.Change==BandTrend.Falling &&
+            TrendRank(10,10).Breakdown.Change==BandTrend.Stable && TrendRank(0,20).Breakdown.Change==BandTrend.Unknown &&
+            TrendRank(0,1).Breakdown.Activity<10,"15-minute trends and low-evidence guardrails");
+        var personalBeacon = new Feed("WSPR",now,[new(now,7.0386,"WSPR","W1ABC",s.Call,"FN42",s.Grid)]);
+        var beaconScore = Radio.Analyze(modes,[personalBeacon],now).Ranking.First();
+        Check(beaconScore.Score is > 0 and <= 10 && beaconScore.Breakdown is { Personal:0,Reach:0,Diversity:0,Trend:0 },
+            "personal WSPR does not bypass the 10-point beacon cap");
+        var storm = Radio.Analyze(modes,[busyBands,new("Kp",now,[],Kp:6)],now).Ranking.First();
+        Check(storm.Breakdown.Disturbed && Math.Abs(storm.Score-busy[0].Score*.9)<.01,"HF storm adjustment follows component scoring");
         var vhfModes = modes with { Bands=["2m","70cm"] };
+        var vhfDx = Radio.Analyze(vhfModes,[new("PSK",now,Activity(144.174,"FT8",6))],now).Ranking.First();
+        Check(vhfDx.Breakdown.DxCalls==6 && forty.Breakdown.DxCalls==0 && vhfDx.Far==forty.Far,
+            "same path qualifies for DX on 2m but not 40m");
+        var noGrid = Radio.Analyze(modes,[new("PSK",now,[new(now,7.074,"FT8","K1XYZ","PA1RX","","JO22")])],now).Ranking.First();
+        Check(noGrid.Nearby==1 && noGrid.Breakdown is { Located:0,Reach:0,Diversity:0,ReachKm:null },
+            "unknown station locations count for activity but not distance or geographic spread");
         var vhfReports = new Feed("PSK live",now,[..Activity(144.174,"FT8",2),..Activity(432.174,"FT8",1),
             new(now.AddMinutes(-31),144.170,"FT4","G1OLD","PA1RX","IO81","JO22AA"),
             new(now,432.170,"FT4","K1FAR","W1RX","FN42","FN31")]);

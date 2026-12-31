@@ -30,6 +30,22 @@ public partial class MainWindow
         RenderBands();
     }
 
+    string ScoreDetails(BandRank rank)
+    {
+        var b = rank.Breakdown;
+        var unit = saved.Options.Unit;
+        var trend = b.Change == BandTrend.Unknown ? "insufficient history" : b.Change.ToString();
+        var penalty = b.Disturbed ? " · Kp adjustment −10%" : "";
+        return $"{rank.Band} · Overall {rank.Score:0.0}/100{penalty}\n"+
+            $"Regional activity   {b.Activity:0.0}/30 · {rank.Nearby} unique calls\n"+
+            $"DX reach   {b.Reach:0.0}/25 · {b.DxCalls} DX of {b.Located} located calls\n"+
+            $"Spread   {b.Diversity:0.0}/15 · Continents: {b.Continents} · Fields: {b.Fields} · Sectors: {b.Directions}\n"+
+            $"Personal   {b.Personal:0.0}/10 · Calls: {rank.Personal}\n"+
+            $"WSPR   {b.Beacons:0.0}/10 · Beacon calls: {rank.Beacons}\n"+
+            $"Trend   {b.Trend:0.0}/10 · {trend} · {b.Previous} → {b.Recent} calls per 15 min\n"+
+            $"Reach (90th): {unit.Format(b.ReachKm)} · Farthest: {unit.Format(rank.Far)}\nLatest report: {rank.Last:HH:mm} UTC";
+    }
+
     void RenderBands()
     {
         if (RankBy.SelectedItem is not string by) return;
@@ -46,12 +62,15 @@ public partial class MainWindow
         {
             var summary = overall ? first.Score switch { >=60 => "Strong activity", >=30 => "Moderate activity", _ => "Limited activity" } :
                 distance ? saved.Options.Unit.Format(first.Far) : $"{first.Calls(by)} {by} {(first.Calls(by) == 1 ? "call" : "calls")}";
-            Best.Text = $"{first.Band}  ·  {summary}";
+            var b = first.Breakdown;
+            var arrow = overall && b.Change != BandTrend.Unknown ? "  "+b.Arrow : "";
+            Best.Text = $"{first.Band}  ·  {summary}{arrow}";
             ModeSummary.Text = string.Join("   ·   ",modeColumns.Where(m => first.Calls(m)>0).Select(m => $"{m}: {first.Calls(m)}"));
             ToolTip.SetTip(ModeSummary,ModeSummary.Text);
             var last = overall || distance ? first.Last : first.Modes[by].Last;
-            Reason.Text = overall || distance
-                ? $"{first.Nearby} area calls   ·   {first.Personal} personal   ·   latest {last:HH:mm} UTC"
+            Reason.Text = overall && b.Located > 0
+                ? $"{b.Continents} {(b.Continents==1 ? "continent" : "continents")}  ·  {b.DxCalls} DX {(b.DxCalls==1 ? "call" : "calls")}  ·  {saved.Options.Unit.Format(b.ReachKm)} reach"
+                : overall || distance ? $"{first.Nearby} area calls   ·   {first.Personal} personal   ·   latest {last:HH:mm} UTC"
                 : $"{first.Modes[by].Personal} personal   ·   latest {by} report {last:HH:mm} UTC";
         }
         else
@@ -60,29 +79,38 @@ public partial class MainWindow
             Reason.Text = "No qualifying paths in the last 30 minutes.";
         }
 
+        ToolTip.SetTip(Best,active && first != null ? ScoreDetails(first) : null);
         var peaks = modeColumns.ToDictionary(m => m,m => ranks.Select(r => r.Calls(m)).DefaultIfEmpty().Max());
-        var columnWidths = modeColumns.Select(m => m.Length > 4 ? 62 : 48).ToArray();
-        BandTable.MinWidth = 48+85+columnWidths.Sum()+14;
-        var widths = "48,*,"+string.Join(",",columnWidths);
+        var columnWidths = modeColumns.Select(m => m.Length > 4 ? 60 : 44).ToArray();
+        BandTable.MinWidth = 46+78+26+columnWidths.Sum()+40+14;
+        var widths = "46,*,26,"+string.Join(",",columnWidths)+",40";
         BandHeaders.Children.Clear();
         BandHeaders.ColumnDefinitions = new(widths);
-        BandHeaders.ColumnDefinitions[1].MinWidth = 85;
+        BandHeaders.ColumnDefinitions[1].MinWidth = 78;
         BandHeaders.Children.Add(Label("Band",0,true));
         BandHeaders.Children.Add(Label(distance ? "Farthest" : "Overall",1,true));
+        var trendHeader = Label("Δ",2,true);
+        trendHeader.HorizontalAlignment = HorizontalAlignment.Center;
+        ToolTip.SetTip(trendHeader,"Activity trend · last 15 minutes vs previous 15 minutes");
+        BandHeaders.Children.Add(trendHeader);
         for (int i=0;i<modeColumns.Length;i++)
         {
             var mode = modeColumns[i];
-            var header = Label(mode,i+2,true,mode == by ? "#007462" : "#536877");
+            var header = Label(mode,i+3,true,mode == by ? "#007462" : "#536877");
             header.HorizontalAlignment = HorizontalAlignment.Center;
             ToolTip.SetTip(header,$"{mode} · unique calls across area and personal reports");
             BandHeaders.Children.Add(header);
         }
+        var continents = Label("Cont.",modeColumns.Length+3,true);
+        continents.HorizontalAlignment = HorizontalAlignment.Center;
+        ToolTip.SetTip(continents,"Continents represented by located non-beacon stations");
+        BandHeaders.Children.Add(continents);
         Ranking.Children.Clear();
         foreach (var rank in ranks)
         {
             bool top = active && rank == first;
             var row = new Grid { ColumnDefinitions=new(widths), Height=35, Background=Brushes.Transparent };
-            row.ColumnDefinitions[1].MinWidth = 85;
+            row.ColumnDefinitions[1].MinWidth = 78;
             row.Children.Add(Label(rank.Band,0,true,top ? "#007462" : "#233D4C"));
             if (distance)
                 row.Children.Add(Label(rank.Far == null ? "—" : saved.Options.Unit.Format(rank.Far),1,top));
@@ -97,9 +125,14 @@ public partial class MainWindow
                 track.Children.Add(score);
                 row.Children.Add(track);
             }
-            var path = rank.Far == null ? "Distance unknown" : "Farthest path: "+saved.Options.Unit.Format(rank.Far);
-            ToolTip.SetTip(row,rank.Last == null ? "No recent evidence" :
-                $"{rank.Band} · Overall {rank.Score:0.0} · Latest {rank.Last:HH:mm} UTC\n{rank.Nearby} area calls · {rank.Beacons} WSPR · {rank.Personal} personal\n{path}");
+            var trend = Label(rank.Breakdown.Arrow,2,true,rank.Breakdown.Change switch
+            {
+                BandTrend.Rising => "#007462", BandTrend.Falling => "#AC490E", _ => "#536877"
+            });
+            trend.HorizontalAlignment = HorizontalAlignment.Center;
+            trend.FontSize = 16;
+            row.Children.Add(trend);
+            ToolTip.SetTip(row,rank.Last == null ? "No recent evidence" : ScoreDetails(rank));
             for (int i=0;i<modeColumns.Length;i++)
             {
                 var mode = modeColumns[i];
@@ -116,11 +149,14 @@ public partial class MainWindow
                 number.HorizontalAlignment=HorizontalAlignment.Center;
                 var cell = new Border { Background=Brush.Parse(background),CornerRadius=new CornerRadius(5),
                     Margin=new Thickness(2,4), Child=number };
-                Grid.SetColumn(cell,i+2);
+                Grid.SetColumn(cell,i+3);
                 ToolTip.SetTip(cell,activity == null ? $"No recent {mode} reports on {rank.Band}" :
                     $"{level} · {activity.Calls} unique calls ({activity.Personal} personal) · peak {peaks[mode]}\n{activity.Evidence}");
                 row.Children.Add(cell);
             }
+            var count = Label(rank.Breakdown.Continents == 0 ? "—" : rank.Breakdown.Continents.ToString(),modeColumns.Length+3);
+            count.HorizontalAlignment = HorizontalAlignment.Center;
+            row.Children.Add(count);
             Ranking.Children.Add(row);
         }
     }

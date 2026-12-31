@@ -19,7 +19,20 @@ DX Advisor checks GitHub for newer releases (including betas) at startup and onc
 
 Each mode column counts distinct calls from regional and personal reports. Hover over a cell for sources, frequency and the latest station pair. Colours compare only within that mode: green requires at least five calls and 70% of the busiest band’s count, yellow requires two and 35%, orange means limited activity, and a dash means no evidence. WSPR remains available as propagation context even when excluded from notifications.
 
-The overall score counts each remote call once per group across modes, using its strongest observation. Area activity contributes up to 72 points, regional WSPR up to 20, and personal reports up to 8. More recent and longer paths carry more weight. Hover over a band for group counts, latest time and farthest path. Modes inferred only from a matching POTA frequency are excluded from ranking.
+### Overall score
+
+Hover over a score or the banner for the six components. One call can appear in several mode cells, but it contributes only once per scoring group on a band. The newest report per call gets a weight that halves every 12 minutes. Global-only reports and modes inferred from a POTA frequency are excluded. These are relative indicators, not predictions.
+
+| Component | Points | Evidence |
+| --- | ---: | --- |
+| Regional activity | 30 | Logarithm of one plus weighted non-beacon calls, relative to the busiest selected band with a floor of 20 weighted calls. |
+| DX reach | 25 | Number and share of distant calls, plus the 90th percentile of known station distances. DX starts at 1,500 km on HF and 300 km at 50 MHz and above, independent of alert limits. |
+| Geographic spread | 15 | Continents, two-letter Maidenhead fields and eight compass sectors. Unknown locations are excluded. |
+| Personal | 10 | Non-beacon stations you heard or that heard you. |
+| WSPR | 10 | Unique beacon calls, including personal paths. WSPR does not contribute to the five other components. |
+| Trend | 10 | Distinct regional non-beacon calls in the last 15 minutes versus the preceding 15. Rising ↑, stable → or falling ↓ uses a 20% change relative to the larger count. A dash means no previous evidence or fewer than five calls in both intervals; no trend points are awarded. |
+
+Reach and spread are discounted for older observations and samples below five located calls. The banner’s reach is the 90th percentile, not the single farthest report. **DX distance** still sorts by the farthest known path. Kp of 5 or more reduces the final HF score by 10%.
 
 **Spot alerts** shows the reporting receiver and grid when available. Distance alerts compare the reported path with your band limit. A distant 2m or 70cm spot describes a recent path. One report cannot predict the next opening.
 
