@@ -15,9 +15,9 @@ DX Advisor checks GitHub for newer releases (including betas) at startup and onc
 
 ## Reading the dashboard
 
-**Band activity** shows one row per selected band. **Rank by** changes the order and the banner immediately: choose **Overall** (default), a mode for its unique call count, **WSPR** for beacon activity or **DX distance** for the farthest known path. Sorting does not change monitoring or alerts. The overall score is not a probability of making a contact.
+**Band activity** shows one row per selected band. The heading shows the notification receiver scope `[Own]`, `[Nearby]` or `[Any]`. Hover over it for the grid or radius. This reflects **Options → Notifications → Who heard the station?**; even with **Any**, scores use regional and personal activity, not worldwide totals. **Rank by** changes the order and the banner immediately: choose **Overall** (default), a mode for its unique call count, **WSPR** (when selected) for beacon activity or **DX distance** for the farthest known path. Sorting does not change monitoring or alerts. The overall score is not a probability of making a contact.
 
-Each mode column counts distinct calls from regional and personal reports. Hover over a cell for sources, frequency and the latest station pair. Colours compare only within that mode: green requires at least five calls and 70% of the busiest band’s count, yellow requires two and 35%, orange means limited activity, and a dash means no evidence. WSPR remains available as propagation context even when excluded from notifications.
+Each mode column counts distinct calls from regional and personal reports. Hover over a cell for sources, frequency and the latest station pair. Colours compare only within that mode: green requires at least five calls and 70% of the busiest band’s count, yellow requires two and 35%, orange means limited activity, and a dash means no evidence. Unchecking WSPR in **Station & Bands** hides it from the mode columns, banner and **Rank by** menu. Beacon data still contributes to the overall score and its tooltip.
 
 ### Overall score
 
@@ -25,11 +25,11 @@ Hover over a score or the banner for the six components. One call can appear in 
 
 | Component | Points | Evidence |
 | --- | ---: | --- |
-| Regional activity | 30 | Logarithm of one plus weighted non-beacon calls, relative to the busiest selected band with a floor of 20 weighted calls. |
+| Regional activity | 35 | Square root of the ratio of weighted non-beacon calls to the busiest selected band, with a minimum denominator of 20 weighted calls. |
 | DX reach | 25 | Number and share of distant calls, plus the 90th percentile of known station distances. DX starts at 1,500 km on HF and 300 km at 50 MHz and above, independent of alert limits. |
 | Geographic spread | 15 | Continents, two-letter Maidenhead fields and eight compass sectors. Unknown locations are excluded. |
 | Personal | 10 | Non-beacon stations you heard or that heard you. |
-| WSPR | 10 | Unique beacon calls, including personal paths. WSPR does not contribute to the five other components. |
+| WSPR | 5 | Unique beacon calls, including personal paths, with diminishing returns as more beacons report. WSPR does not contribute to the five other components. |
 | Trend | 10 | Distinct regional non-beacon calls in the last 15 minutes versus the preceding 15. Rising ↑, stable → or falling ↓ uses a 20% change relative to the larger count. A dash means no previous evidence or fewer than five calls in both intervals; no trend points are awarded. |
 
 Reach and spread are discounted for older observations and samples below five located calls. The banner’s reach is the 90th percentile, not the single farthest report. **DX distance** still sorts by the farthest known path. Kp of 5 or more reduces the final HF score by 10%.
@@ -67,6 +67,8 @@ Under **Options → Notifications**, choose which spots qualify, set quiet hours
 
 ## Sources and privacy
 
+**Options → Sources → Network → Use public DNS if the system lookup fails** is off by default. When enabled, failed system lookups for known feed, PSK live and update hosts can use DNS over HTTPS via Cloudflare (1.1.1.1), then Google (8.8.8.8). The resolver receives the hostname, not your callsign, grid or feed query. This may bypass local DNS filtering. It does not change system settings or disable certificate checks. Fallback uses IPv4 and caches answers for up to five minutes. It does not retry HTTP errors, rate limits or TLS failures. Existing feed cooldowns still apply.
+
 Open **Sources & scoring** or **Check sources** to see last checks, successful responses, observation times, and retry times in UTC. Reports expire after 30 minutes. DX Advisor excludes Kp measurements older than six hours and calendar downloads older than 36 hours. You can switch each source on or off in **Options → Sources**.
 
 - [PSK Reporter](https://pskreporter.info/) by Philip Gladstone supplies recent decodes. Tom Fanning M0LTE provides the [live stream](https://mqtt.pskreporter.info/). The app uses your grid and selected calls for queries and subscriptions.
@@ -93,7 +95,7 @@ Live monitoring uses a single MQTT connection. Changes to the watchlist, receive
 | [DXpeditions](https://hamdxmap.com/en/expeditions/calendar) | Daily | Matches the calendar’s suggested sync period |
 | Local WSJT-X log | 1 minute | Reads the end of the file locally |
 
-The app checks due work roughly once a minute. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
+The app normally checks due work roughly once a minute. For HTTP feeds, failed DNS lookups schedule DNS-only checks after 30 seconds, 1 minute, 2 minutes and then every 5 minutes. Connections that fail before a response use the same backoff. After DNS recovers, the next eligible request resumes normal polling. Timeouts retain the existing retry interval. Repeated HTTP 5xx errors double the retry interval up to an hour. HTTP 429 and longer server retry deadlines take precedence. **Check sources** displays retry countdowns during monitoring. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
 
 ## Build from source
 

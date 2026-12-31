@@ -170,6 +170,9 @@
             <CheckBox Name="Noaa" Content="Planetary Kp · NOAA SWPC with W5MMW backup"/>
             <CheckBox Name="Log" Content="WSJT-X · read local ALL.TXT"/>
             <TextBlock Classes="help" Text="WSJT-X reads your local file. PSK Reporter gets your grid and selected calls. WSPR.live gets your grid. RBN via Carrier Wave gets your station call. WSPR spots can also arrive from PSK Reporter." Margin="0,10,0,0"/>
+            <TextBlock Classes="title" Text="Network" Margin="0,10,0,0"/>
+            <CheckBox Name="PublicDns" Content="Use public DNS if the system lookup fails"/>
+            <TextBlock Classes="help" Text="Tries Cloudflare (1.1.1.1), then Google (8.8.8.8) over HTTPS. This shares service hostnames with those providers and may bypass local DNS filters. It does not change your computer’s DNS settings."/>
             <TextBlock Classes="help" Text="Check Sources &amp; scoring on the dashboard for the last response from each enabled service."/>
           </StackPanel>
         </ScrollViewer>

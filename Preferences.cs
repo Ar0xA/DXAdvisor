@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 record Sources(bool Live = true, bool Psk = true, bool Wspr = true, bool Noaa = true,
-    bool Rbn = true, bool Log = true, bool Calendar = true, bool Pota = true, bool Cluster = true);
+    bool Rbn = true, bool Log = true, bool Calendar = true, bool Pota = true, bool Cluster = true, bool PublicDns = false);
 
 enum ReceiverScope { Anywhere, MyGrid, Nearby }
 

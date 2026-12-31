@@ -12,6 +12,7 @@ sealed class LiveWatch
     int malformed;
     // Published sets are never mutated. Only the listener changes broker subscriptions.
     volatile HashSet<string> desired = [];
+    volatile bool usePublicDns;
     public bool Healthy
     {
         get { lock (history) return status == "OK" && (received ?? attempt) >= DateTimeOffset.UtcNow.AddMinutes(-3); }
@@ -81,8 +82,9 @@ sealed class LiveWatch
         return filters.Select(filter => "pskr/filter/v2/"+filter).ToHashSet();
     }
 
-    public void Update(Selection station,string[] targets,PopupRules rules)
+    public void Update(Selection station,string[] targets,PopupRules rules,bool publicDns)
     {
+        usePublicDns = publicDns;
         var topics = Topics(station,targets,rules);
         if (!desired.SetEquals(topics)) desired = topics;
     }
@@ -109,12 +111,15 @@ sealed class LiveWatch
     public async Task Listen()
     {
         var token = lifetime.Token;
-        var options = new MqttClientOptionsBuilder()
-            .WithClientId("DXAdvisor-"+Guid.NewGuid().ToString("N")[..12])
-            .WithTcpServer("mqtt.pskreporter.info",1884)
-            .WithTlsOptions(t => t.UseTls())
+        const string host = "mqtt.pskreporter.info";
+        var id = "DXAdvisor-"+Guid.NewGuid().ToString("N")[..12];
+        MqttClientOptions Options(string server) => new MqttClientOptionsBuilder()
+            .WithClientId(id)
+            .WithTcpServer(server,1884)
+            .WithTlsOptions(t => t.UseTls().WithTargetHost(host))
             .WithKeepAlivePeriod(TimeSpan.FromSeconds(60))
             .WithTimeout(TimeSpan.FromSeconds(12)).Build();
+        var options = Options(host);
         int delay = 5;
         while (!token.IsCancellationRequested)
         {
@@ -146,7 +151,13 @@ sealed class LiveWatch
                     }
                     return Task.CompletedTask;
                 };
-                await client.ConnectAsync(options,token);
+                try { await client.ConnectAsync(options,token); }
+                catch (Exception ex) when (usePublicDns && DnsFallback.LookupFailed(ex))
+                {
+                    var address = await DnsFallback.Shared.Resolve(host,token);
+                    if (address == null || !usePublicDns) throw;
+                    await client.ConnectAsync(Options(address.ToString()),token);
+                }
                 var active = desired;
                 await ApplyChanges(client,[],active,token);
                 lock (history)

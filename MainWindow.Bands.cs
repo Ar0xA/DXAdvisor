@@ -13,12 +13,20 @@ public partial class MainWindow
 
     void SetBandActivity(Scan data,Selection station,List<Health> health)
     {
+        var rules = saved.Options.Popups;
+        var (label,scope) = rules.Scope switch
+        {
+            ReceiverScope.MyGrid => ("Own", $"My own grid · {station.Grid[..4]}"),
+            ReceiverScope.Nearby => ("Nearby", $"Nearby · {saved.Options.Unit.Format(rules.RadiusKm)}"),
+            _ => ("Any", "Anywhere")
+        };
+        ReceiverScopeLabel.Text = $" [{label}]";
+        ToolTip.SetTip(BandHeading,$"Who heard the station? {scope}\nChange under Options → Notifications.\nBand scores use regional and personal reports, not all worldwide spots.");
         bandRanks = data.Ranking.ToArray();
         var area = health.Where(f => f.Name is "PSK grid" or "PSK live" or "WSPR").ToArray();
         emptyBandLabel = area.Length == 0 ? "REGIONAL FEEDS OFF" : area.All(f => f.Warning) ?
             "REGIONAL FEEDS UNAVAILABLE" : "NO RECENT AREA REPORTS";
-        // WSPR informs the score even when not selected for alerts.
-        var columns = station.Modes.Append("WSPR").Distinct().ToArray();
+        var columns = station.Modes.Distinct().ToArray();
         if (!modeColumns.SequenceEqual(columns))
         {
             var previous = RankBy.SelectedItem as string;
@@ -37,11 +45,11 @@ public partial class MainWindow
         var trend = b.Change == BandTrend.Unknown ? "insufficient history" : b.Change.ToString();
         var penalty = b.Disturbed ? " · Kp adjustment −10%" : "";
         return $"{rank.Band} · Overall {rank.Score:0.0}/100{penalty}\n"+
-            $"Regional activity   {b.Activity:0.0}/30 · {rank.Nearby} unique calls\n"+
+            $"Regional activity   {b.Activity:0.0}/{BandScore.ActivityLimit} · {rank.Nearby} unique calls\n"+
             $"DX reach   {b.Reach:0.0}/25 · {b.DxCalls} DX of {b.Located} located calls\n"+
             $"Spread   {b.Diversity:0.0}/15 · Continents: {b.Continents} · Fields: {b.Fields} · Sectors: {b.Directions}\n"+
             $"Personal   {b.Personal:0.0}/10 · Calls: {rank.Personal}\n"+
-            $"WSPR   {b.Beacons:0.0}/10 · Beacon calls: {rank.Beacons}\n"+
+            $"WSPR   {b.Beacons:0.0}/{BandScore.BeaconLimit} · Beacon calls: {rank.Beacons}\n"+
             $"Trend   {b.Trend:0.0}/10 · {trend} · {b.Previous} → {b.Recent} calls per 15 min\n"+
             $"Reach (90th): {unit.Format(b.ReachKm)} · Farthest: {unit.Format(rank.Far)}\nLatest report: {rank.Last:HH:mm} UTC";
     }
@@ -57,7 +65,7 @@ public partial class MainWindow
         Lead.Text = !overall ? distance ? "LONGEST DX PATH" : $"MOST ACTIVE · {by}" :
             !active ? emptyBandLabel : first!.Nearby > 0 ? "BEST BAND NOW" :
             first.Beacons > 0 ? "BEACON ACTIVITY" : "LIMITED REPORTS";
-        ModeSummary.IsVisible = active;
+        ModeSummary.IsVisible = active && modeColumns.Any(m => first!.Calls(m)>0);
         if (active && first != null)
         {
             var summary = overall ? first.Score switch { >=60 => "Strong activity", >=30 => "Moderate activity", _ => "Limited activity" } :

@@ -4,6 +4,7 @@ record BandScore(double Activity,double Reach,double Diversity,double Personal,d
     bool Disturbed,int DxCalls,int Located,int? ReachKm,int Continents,int Fields,int Directions,
     int Recent,int Previous,BandTrend Change)
 {
+    public const int ActivityLimit = 35, BeaconLimit = 5;
     public double Total => Math.Round((Activity+Reach+Diversity+Personal+Beacons+Trend)*(Disturbed ? .9 : 1),2);
     public string Arrow => Change switch
     {
@@ -64,8 +65,9 @@ sealed class BandEvidence
 
     public BandScore Score(string home,double peak,double? kp)
     {
-        // The floor keeps one or two calls from earning all 30 points on a quiet day.
-        var activity = 30*Math.Log(1+Activity)/Math.Log(1+Math.Max(20,peak));
+        // A square-root ratio preserves differences between busy bands without letting
+        // raw volume dominate DX. The floor limits the reward for a handful of calls.
+        var activity = BandScore.ActivityLimit*Math.Sqrt(Activity/Math.Max(20,peak));
         var vhf = Radio.Bands[Band].Low >= 50;
         int threshold = vhf ? 300 : 1500;
         var dx = located.Where(p => p.Km >= threshold).ToArray();
@@ -98,7 +100,7 @@ sealed class BandEvidence
             change = delta >= .2 ? BandTrend.Rising : delta <= -.2 ? BandTrend.Falling : BandTrend.Stable;
             trend = 5*(1+delta);
         }
-        return new(activity,distance,diversity,10*(1-Math.Exp(-personalWeight/4)),10*(1-Math.Exp(-beaconWeight/5)),
+        return new(activity,distance,diversity,10*(1-Math.Exp(-personalWeight/4)),BandScore.BeaconLimit*(1-Math.Exp(-beaconWeight/4)),
             trend,kp >= 5 && Radio.Bands[Band].Low < 30,dx.Length,located.Length,reach,continents.Count,fields.Count,
             directions.Count,recent,previous,change);
     }

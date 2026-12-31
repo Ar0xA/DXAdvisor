@@ -139,7 +139,7 @@ public partial class MainWindow : Window
 
     async Task CheckUpdates()
     {
-        var tag = await Updates.Check(saved.SkippedVersion);
+        var tag = await Updates.Check(saved.SkippedVersion,saved.Options.Sources.PublicDns);
         if (closed || tag == null || tag == saved.SkippedVersion) return;
         availableVersion = tag;
         UpdateStatus.Text = $"DX Advisor {tag} is available. You’re running {Updates.Installed}.";
@@ -237,7 +237,7 @@ public partial class MainWindow : Window
             return;
         }
         var session = live ?? new LiveWatch();
-        session.Update(config.Station,targets,config.Options.Popups);
+        session.Update(config.Station,targets,config.Options.Popups,config.Options.Sources.PublicDns);
         if (live == null)
         {
             live = session;
@@ -289,6 +289,8 @@ public partial class MainWindow : Window
                 if (closed || generation != run) return;
                 cached = reports;
                 nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
+                foreach (var report in reports)
+                    if (report.RetryKind != null && report.NextCheck is {} retry && retry < nextScan) nextScan = retry;
             }
             Subscribe(config,DateTimeOffset.UtcNow);
             var input = live == null ? cached : [live.Snapshot(), ..cached];
@@ -386,7 +388,7 @@ public partial class MainWindow : Window
 
             Overall scores combine modes, counting each remote call once per group per band. Mode cells count distinct regional and personal calls. Colours compare each mode with its own busiest band. Hover over a cell for sources and the latest report. Rank by a mode to sort by its call count, or by DX distance for the farthest known path. Hover over the score for the breakdown.
 
-            Regional calls contribute up to 30 points on a logarithmic scale relative to the busiest selected band. DX reach adds up to 25 using the number and share of distant calls plus the 90th percentile distance. DX starts at 1,500 km on HF or 300 km at 50 MHz and above, independent of your alert settings. Geographic spread adds up to 15 for continents, Maidenhead fields and directions. Personal non-beacon reports, WSPR and the 15-minute trend each add up to 10. Report weight halves every 12 minutes. Kp ≥ 5 reduces HF scores by 10%. WSPR alone shows beacon propagation. CW and voice need reports in those modes.
+            Regional calls contribute up to 35 points on a square-root scale relative to the busiest selected band. DX reach adds up to 25 using the number and share of distant calls plus the 90th percentile distance. DX starts at 1,500 km on HF or 300 km at 50 MHz and above, independent of your alert settings. Geographic spread adds up to 15 for continents, Maidenhead fields and directions. Personal non-beacon reports and the 15-minute trend each add up to 10 points. WSPR contributes up to 5 points. Report weight halves every 12 minutes. Kp ≥ 5 reduces HF scores by 10%. WSPR alone shows beacon propagation. CW and voice need reports in those modes.
 
             PSK Reporter by Philip Gladstone provides snapshot data. DX Advisor sends at most one history query every five minutes, shared by your grid and station. When live reception is unavailable, exact calls share one additional turn in the rotation. Tom Fanning M0LTE provides the live PSK Reporter stream. WSPR reports from PSK Reporter count even when WSPR.live is offline. Reverse Beacon Network via Carrier Wave checks your call on HF and 6m every three minutes. Planetary Kp uses NOAA SWPC, with a one-minute estimate and W5MMW snapshot as backups. WSJT-X contributes local decodes. Report coverage depends on participating stations.
 

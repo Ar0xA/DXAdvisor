@@ -5,16 +5,22 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = null, string? pskState = null)
+sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = null, string? pskState = null,
+    Func<string,bool,Task<bool>>? dnsProbe = null)
 {
     readonly TimeProvider time = clock ?? TimeProvider.System;
-    readonly HttpClient http = new(handler ?? new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All })
+    readonly HttpClient systemHttp = CreateHttp(handler ?? new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All });
+    readonly HttpClient fallbackHttp = CreateHttp(handler ?? DnsFallback.Shared.CreateHandler());
+    bool usePublicDns;
+    static HttpClient CreateHttp(HttpMessageHandler transport) => new(transport)
     {
         Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 12_000_000,
         DefaultRequestHeaders = { { "User-Agent",$"DXAdvisor/{DXAdvisor.Updates.Installed} (local amateur radio dashboard)" } }
     };
     readonly ConcurrentDictionary<string,Feed> cache = new();
     readonly ConcurrentDictionary<string,DateTimeOffset> limitedUntil = new();
+    readonly ConcurrentDictionary<string,Recovery> recovery = new();
+    readonly ConcurrentDictionary<string,SemaphoreSlim> hostGates = new();
     readonly SemaphoreSlim gate = new(1);
     DateTimeOffset pskNext;
     DateTimeOffset targetNext;
@@ -28,6 +34,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         {
             var grid = s.Grid[..4];
             var enabled = preferences.Sources;
+            usePublicDns = enabled.PublicDns;
             var jobs = new List<Task<Feed>>();
             var fallback = enabled.Live && liveHealthy ? Array.Empty<string>() : targets ?? preferences.Targets(s,[]);
             var snapshots = enabled.Psk ? ReadPsk(s,fallback) : Task.FromResult(Array.Empty<Feed>());
@@ -91,11 +98,15 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             requests.Add(("PSK station",PskUrl("callsign="+Uri.EscapeDataString(s.Call))));
         // One shared fallback turn prevents a large watchlist from starving grid and station history.
         var targetUrls = targets.Select(call => PskUrl("senderCallsign="+Uri.EscapeDataString(call))).ToArray();
-        var targetUrl = targetUrls.MinBy(url => cache.GetValueOrDefault(url)?.NextCheck ?? default);
+        var targetUrl = targetUrls.FirstOrDefault(url => cache.GetValueOrDefault(url)?.RetryKind != null)
+            ?? targetUrls.MinBy(url => cache.GetValueOrDefault(url)?.NextCheck ?? default);
         if (targetUrl != null) requests.Add(("PSK targets",targetUrl));
 
         DateTimeOffset Due(string url) => url == targetUrl ? targetNext : cache.GetValueOrDefault(url)?.NextCheck ?? default;
-        var first = requests.MinBy(r => Due(r.Url));
+        // A DNS failure did not use an API turn. Retry that lookup before advancing the rotation.
+        var ordered = requests.OrderByDescending(r => cache.GetValueOrDefault(r.Url)?.RetryKind != null)
+            .ThenBy(r => Due(r.Url));
+        var first = ordered.First();
         var now = time.GetUtcNow();
         var host = new Uri(first.Url).Host;
         if (pskNext <= now && Due(first.Url) <= now && limitedUntil.GetValueOrDefault(host) <= now)
@@ -129,17 +140,19 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         // separate so editing a call or disabling a source cannot postpone other jobs.
         var next = pskNext;
         var projected = new Dictionary<string,Feed>();
-        foreach (var (name,url) in requests.OrderBy(r => Due(r.Url)))
+        foreach (var (name,url) in ordered)
         {
             var entry = cache.GetValueOrDefault(url) ?? new Feed(name,default,[],"Queued")
                 { Detail="Waiting for a PSK Reporter time slot." };
             if (limitedUntil.TryGetValue(host,out var resume) && resume > now)
             {
-                projected[url] = entry with { Status="Rate limited",NextCheck=resume,
+                projected[url] = entry with { Status="Rate limited",NextCheck=resume,RetryKind=null,
                     Detail="All snapshots paused until the service can be retried." };
                 continue;
             }
             if (Due(url) > next) next = Due(url);
+            if (recovery.TryGetValue(host,out var outage) && url == ordered.First().Url)
+                entry = entry with { RetryKind=outage.Kind,Status="Offline" };
             projected[url] = entry with { NextCheck=next };
             next = next.AddMinutes(interval);
         }
@@ -148,7 +161,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             var history = targetUrls.Select(url => cache.GetValueOrDefault(url)).OfType<Feed>().ToArray();
             var last = history.MaxBy(f => f.Checked);
             var slot = projected[targetUrl];
-            if (last != null && slot.Status != "Rate limited")
+            if (last != null && slot.Status != "Rate limited" && slot.RetryKind == null)
                 projected[targetUrl] = last with { NextCheck=slot.NextCheck,
                     Spots=history.SelectMany(f => f.Spots).Where(p => p.Recent(now)).ToList(),
                     Detail=$"Fallback rotation: {targets.Length} exact calls. "+last.Detail };
@@ -198,25 +211,66 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
     static string PskUrl(string filter) =>
         "https://retrieve.pskreporter.info/query?"+filter+"&flowStartSeconds=-1800&rptlimit=5000&noactive=1&nolocator=1";
 
-    async Task<Feed> Fetch(string name, string url, int minutes, Func<string,Feed> parse)
+    record Recovery(string Kind,int Attempts,DateTimeOffset Due);
+
+    static TimeSpan OfflineDelay(int failures) => TimeSpan.FromSeconds(failures switch
+    {
+        1 => 30, 2 => 60, 3 => 120, _ => 300
+    });
+
+    async Task<Feed> Fetch(string name,string url,int minutes,Func<string,Feed> parse)
+    {
+        // Serialize endpoints on the same host so they share probes and Retry-After deadlines.
+        var host = new Uri(url).Host;
+        var hostGate = hostGates.GetOrAdd(host,_ => new SemaphoreSlim(1,1));
+        await hostGate.WaitAsync();
+        try { return await FetchOnHost(name,url,host,minutes,parse); }
+        finally { hostGate.Release(); }
+    }
+
+    async Task<Feed> FetchOnHost(string name,string url,string host,int minutes,Func<string,Feed> parse)
     {
         var now = time.GetUtcNow();
         if (cache.TryGetValue(url,out var hit) && hit.NextCheck > now) return hit;
-        var host = new Uri(url).Host;
         if (limitedUntil.TryGetValue(host,out var resume) && resume > now)
             return (hit ?? new Feed(name,default,[])) with { Status="Rate limited", NextCheck=resume,
-                Detail="Requests paused for this service." };
+                RetryKind=null,Detail="Requests paused for this service." };
 
-        Feed Failure(string state,string reason,DateTimeOffset? retry = null)
+        Feed Offline(Recovery outage)
         {
+            var detail = outage.Kind == "DNS" ? $"DNS lookup failed for {host}. "+
+                (usePublicDns ? "Fallback: Cloudflare / Google." : "System DNS only.") : $"Could not connect to {host}.";
+            return cache[url] = (hit ?? new Feed(name,default,[])) with { Checked=time.GetUtcNow(),Status="Offline",
+                Detail=detail,NextCheck=outage.Due,RetryKind=outage.Kind,ServerFailures=0 };
+        }
+        Feed FailedConnection(string kind)
+        {
+            var count = recovery.TryGetValue(host,out var old) && old.Kind == kind ? old.Attempts+1 : 1;
+            var outage = new Recovery(kind,count,time.GetUtcNow()+OfflineDelay(count));
+            recovery[host] = outage;
+            return Offline(outage);
+        }
+        if (recovery.TryGetValue(host,out var pending))
+        {
+            if (pending.Due > now) return Offline(pending);
+            if (pending.Kind == "DNS" && !await (dnsProbe ?? DnsFallback.Shared.Probe)(host,usePublicDns))
+                return FailedConnection("DNS");
+        }
+
+        Feed Failure(string state,string reason,DateTimeOffset? retry = null,bool serverError = false)
+        {
+            recovery.TryRemove(host,out _);
             var end = time.GetUtcNow();
-            var next = end.AddMinutes(Math.Min(60,minutes));
+            var failures = serverError ? Math.Min(7,(hit?.ServerFailures ?? 0)+1) : 0;
+            var delay = serverError ? Math.Min(60,minutes*(1 << (failures-1))) : Math.Min(60,minutes);
+            var next = end.AddMinutes(delay);
             if (retry > next) next = retry.Value;
             if (state == "Rate limited" || retry > end)
                 next = limitedUntil.AddOrUpdate(host,next,(_,old) => old > next ? old : next);
             // Keep the original timestamps. Old reports must age out even during an outage.
             var last = hit ?? new Feed(name,end,[]);
-            return cache[url] = last with { Checked=end,Status=state,Detail=reason,NextCheck=next };
+            return cache[url] = last with { Checked=end,Status=state,Detail=reason,NextCheck=next,
+                RetryKind=null,ServerFailures=failures };
         }
         try
         {
@@ -226,11 +280,12 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 if (previous.Tag != null) request.Headers.IfNoneMatch.Add(previous.Tag);
                 request.Headers.IfModifiedSince = previous.Modified;
             }
-            using var response = await http.SendAsync(request);
+            using var response = await (usePublicDns ? fallbackHttp : systemHttp).SendAsync(request);
+            recovery.TryRemove(host,out _);
             if (response.StatusCode == System.Net.HttpStatusCode.NotModified && hit?.LastSuccess != null)
             {
                 var checkedAt = time.GetUtcNow();
-                return cache[url] = hit with { Status="OK",Detail="Unchanged.",Checked=checkedAt,
+                return cache[url] = hit with { Status="OK",Detail="Unchanged.",Checked=checkedAt,RetryKind=null,ServerFailures=0,
                     LastSuccess=checkedAt,NextCheck=NextPoll(response,checkedAt,minutes) };
             }
             if (!response.IsSuccessStatusCode)
@@ -246,7 +301,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 }
                 int code = (int)response.StatusCode;
                 return Failure(code == 429 ? "Rate limited" : $"HTTP {code}",
-                    code == 429 ? "Request limit reached." : "Service returned an error.",when);
+                    code == 429 ? "Request limit reached." : "Service returned an error.",when,code is >= 500 and < 600);
             }
             var body = await response.Content.ReadAsStringAsync();
             var result = parse(body);
@@ -258,11 +313,13 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         catch (OperationCanceledException) { return Failure("Timeout","No response within 10 seconds."); }
         catch (HttpRequestException e)
         {
+            if (e.HttpRequestError == HttpRequestError.NameResolutionError || DnsFallback.LookupFailed(e))
+                return FailedConnection("DNS");
+            if (e.HttpRequestError == HttpRequestError.ConnectionError)
+                return FailedConnection("Connection");
             return Failure("Offline",e.HttpRequestError switch
             {
-                HttpRequestError.NameResolutionError => "DNS lookup failed.",
                 HttpRequestError.SecureConnectionError => "TLS connection failed.",
-                HttpRequestError.ConnectionError => "Could not connect to server.",
                 _ => "Request failed: "+e.HttpRequestError
             });
         }
@@ -458,7 +515,10 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             .OrderByDescending(f => f.Status == "OK").ThenByDescending(f => f.Observed).FirstOrDefault() ?? primary;
         var issues = attempts.Where(f => f != selected).Select(f => $"{f.Name}: {f.HealthAt(now).State}");
         var note = selected.Name == "W5MMW" ? "NOAA via W5MMW (snapshot time). " : "";
-        return selected with { Detail=note+string.Join("; ",issues)+". "+selected.Detail };
+        var retry = attempts.Where(f => f.RetryKind != null).MinBy(f => f.NextCheck);
+        return selected with { Detail=note+string.Join("; ",issues)+". "+selected.Detail,
+            RetryKind=retry == null ? null : $"{retry.Name} {retry.RetryKind}",
+            NextCheck=retry?.NextCheck ?? selected.NextCheck };
     }
 
     // SWPC's zone-less time_tag is UTC, not the operator's local time.

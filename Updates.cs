@@ -8,7 +8,9 @@ static class Updates
 {
     public static readonly string Installed = typeof(Updates).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-    static readonly HttpClient Http = new()
+    static readonly HttpClient Http = CreateHttp(new HttpClientHandler());
+    static readonly HttpClient Backup = CreateHttp(DnsFallback.Shared.CreateHandler());
+    static HttpClient CreateHttp(HttpMessageHandler handler) => new(handler)
     {
         Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 4_000_000,
         DefaultRequestHeaders = { { "User-Agent","DXAdvisor/"+Installed } }
@@ -45,12 +47,12 @@ static class Updates
         return result == skipped ? null : result;
     }
 
-    public static async Task<string?> Check(string? skipped)
+    public static async Task<string?> Check(string? skipped,bool publicDns)
     {
         try
         {
             // GitHub's /latest excludes the project's beta releases.
-            var json = await Http.GetStringAsync("https://api.github.com/repos/Ar0xA/DXAdvisor/releases").ConfigureAwait(false);
+            var json = await (publicDns ? Backup : Http).GetStringAsync("https://api.github.com/repos/Ar0xA/DXAdvisor/releases").ConfigureAwait(false);
             return FindUpdate(json,Installed,skipped);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException)

@@ -32,6 +32,7 @@ public partial class OptionsWindow : Window
         Calendar.IsChecked = sources.Calendar;
         PotaSource.IsChecked = sources.Pota;
         Cluster.IsChecked = sources.Cluster;
+        PublicDns.IsChecked = sources.PublicDns;
         AlwaysShowPotaSpots.IsChecked = prefs.AlwaysShowPotaSpots;
 
         foreach (var area in Enum.GetValues<Continent>())
@@ -272,7 +273,8 @@ public partial class OptionsWindow : Window
         }
         if (!CommitRareEdit()) return;
         var sources = new Sources(Live.IsChecked == true,Psk.IsChecked == true,Wspr.IsChecked == true,Noaa.IsChecked == true,
-            Rbn.IsChecked == true,Log.IsChecked == true,Calendar.IsChecked == true,PotaSource.IsChecked == true,Cluster.IsChecked == true);
+            Rbn.IsChecked == true,Log.IsChecked == true,Calendar.IsChecked == true,PotaSource.IsChecked == true,Cluster.IsChecked == true,
+            PublicDns.IsChecked == true);
         var hidden = Continent.None;
         foreach (var (area,box) in continentBoxes)
             if (box.IsChecked == true) hidden |= area;

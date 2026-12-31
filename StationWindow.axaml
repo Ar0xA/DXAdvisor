@@ -49,7 +49,7 @@
             <WrapPanel Name="BandOptions"/>
             <TextBlock Text="Modes" FontWeight="Bold" FontSize="15"/>
             <WrapPanel Name="ModeOptions"/>
-            <TextBlock Text="WSPR reports inform propagation. Select WSPR to include them in alerts and personal lists." TextWrapping="Wrap" Foreground="#536877"/>
+            <TextBlock Text="Select WSPR to show its column, alerts and personal reports. Beacon data still contributes to the overall score when unchecked." TextWrapping="Wrap" Foreground="#536877"/>
           </StackPanel>
         </Border>
         <Border Classes="card">

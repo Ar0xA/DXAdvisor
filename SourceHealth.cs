@@ -4,6 +4,8 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
     public DateTimeOffset? LastSuccess { get; init; }
     public DateTimeOffset? Observed { get; init; }
     public DateTimeOffset? NextCheck { get; init; }
+    public string? RetryKind { get; init; }
+    public int ServerFailures { get; init; }
     public string Detail { get; init; } = "";
     public int Skipped { get; init; }
 
@@ -70,12 +72,12 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
         if (state == "OK" && NextCheck != null && NextCheck < now.AddMinutes(-2)) state = "Overdue";
         warning |= state is "Stale" or "Quiet" or "Partial" or "Clock error" or "Overdue";
         if (state == "No reports") message = "No spots returned.";
-        return new(Name,state,warning,usable,Checked,success,latest,NextCheck,message.Trim());
+        return new(Name,state,warning,usable,Checked,success,latest,NextCheck,message.Trim(),RetryKind);
     }
 }
 
 record Health(string Name,string State,bool Warning,bool Usable,DateTimeOffset Checked,DateTimeOffset? Success,
-    DateTimeOffset? Latest,DateTimeOffset? Next,string Description)
+    DateTimeOffset? Latest,DateTimeOffset? Next,string Description,string? RetryKind=null)
 {
     public string Times(DateTimeOffset now)
     {
@@ -83,7 +85,12 @@ record Health(string Name,string State,bool Warning,bool Usable,DateTimeOffset C
             value.Value.UtcDateTime.Date == now.UtcDateTime.Date ? value.Value.UtcDateTime.ToString("HH:mm:ss") : value.Value.UtcDateTime.ToString("dd MMM HH:mm");
         var check = Name == "PSK live" ? "Connection" : "Checked";
         var ok = Name == "PSK live" ? "Last packet" : "Last success";
-        return $"{check} {Stamp(Checked)}    ·    {ok} {Stamp(Success)}    ·    Latest data {Stamp(Latest)}"+
-            (Next.HasValue ? "    ·    Next check "+Stamp(Next) : "");
+        var next = Next.HasValue ? "    ·    Next check "+Stamp(Next) : "";
+        if (Next is {} due && (RetryKind != null || State is "Rate limited" or "Timeout" or "Reconnecting" || State.StartsWith("HTTP ")))
+        {
+            var seconds = Math.Max(0,(int)Math.Min(int.MaxValue,Math.Ceiling((due-now).TotalSeconds)));
+            next = $"    ·    {RetryKind ?? State} retry in {seconds/60:00}:{seconds%60:00} ({Stamp(Next)} UTC)";
+        }
+        return $"{check} {Stamp(Checked)}    ·    {ok} {Stamp(Success)}    ·    Latest data {Stamp(Latest)}"+next;
     }
 }

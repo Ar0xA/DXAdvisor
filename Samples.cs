@@ -119,8 +119,25 @@ static class Checks
             ..Activity(14.074,"FT8",3676),..Activity(14.08,"FT4",72),..Activity(14.0956,"WSPR",5)]);
         var busy = Radio.Analyze(modes,[busyBands],now).Ranking.ToArray();
         Check(busy[0].Band=="20m" && busy[1].Band=="40m" && busy[0].Nearby==3676 &&
-            busy[0].Breakdown.Activity>busy[1].Breakdown.Activity && busy[1].Breakdown.Beacons<=10,
+            busy[0].Breakdown.Activity>busy[1].Breakdown.Activity && busy[1].Breakdown.Beacons<=5,
             $"busy bands: 20m (3676 FT8, 72 FT4, 5 WSPR) {busy[0].Score} vs 40m (302 FT8, 20 WSPR) {busy[1].Score}");
+        // Exercise the same counts with both overlapping and distinct FT4 operators.
+        foreach (bool overlap in new[]{true,false})
+        {
+            List<Spot> Ft4(double frequency,int count) => Activity(frequency,"FT4",count)
+                .Select(p => overlap ? p : p with { Tx="F4"+p.Tx }).ToList();
+            List<Spot> comparison = [..Activity(7.074,"FT8",654),..Ft4(7.0475,6),..Activity(7.0386,"WSPR",55),
+                ..Activity(14.074,"FT8",732),..Ft4(14.08,103),..Activity(14.0956,"WSPR",18)];
+            foreach (var age in new[]{1,12,24,29})
+            {
+                var feed = new Feed("PSK live",now,comparison.Select(p => p with { Time=now.AddMinutes(-age) }).ToList());
+                var result = Radio.Analyze(modes,[feed],now).Ranking.ToDictionary(r => r.Band);
+                var twenty = result["20m"];
+                var lower = result["40m"];
+                Check(twenty.Score>lower.Score && twenty.Nearby==(overlap ? 732 : 835) && lower.Nearby==(overlap ? 654 : 660),
+                    $"comparable paths, age {age}m, overlap {overlap}: 20m {twenty.Score} vs 40m {lower.Score}");
+            }
+        }
         string[] grids = ["PM95","FN42","QF56","JF96","GG66"];
         var farCalls = Activity(7.074,"FT8",30).Select((p,i) => p with { TxGrid=grids[i%grids.Length] });
         var dxLeader = Radio.Analyze(modes,[new("PSK",now,[..farCalls,..Activity(14.074,"FT8",500)])],now).Ranking.First();
@@ -138,8 +155,8 @@ static class Checks
             TrendRank(0,1).Breakdown.Activity<10,"15-minute trends and low-evidence guardrails");
         var personalBeacon = new Feed("WSPR",now,[new(now,7.0386,"WSPR","W1ABC",s.Call,"FN42",s.Grid)]);
         var beaconScore = Radio.Analyze(modes,[personalBeacon],now).Ranking.First();
-        Check(beaconScore.Score is > 0 and <= 10 && beaconScore.Breakdown is { Personal:0,Reach:0,Diversity:0,Trend:0 },
-            "personal WSPR does not bypass the 10-point beacon cap");
+        Check(beaconScore.Score is > 0 and <= 5 && beaconScore.Breakdown is { Personal:0,Reach:0,Diversity:0,Trend:0 },
+            "personal WSPR does not bypass the 5-point beacon cap");
         var storm = Radio.Analyze(modes,[busyBands,new("Kp",now,[],Kp:6)],now).Ranking.First();
         Check(storm.Breakdown.Disturbed && Math.Abs(storm.Score-busy[0].Score*.9)<.01,"HF storm adjustment follows component scoring");
         var vhfModes = modes with { Bands=["2m","70cm"] };
@@ -332,6 +349,8 @@ static class Checks
             !DXAdvisor.WatchEntries.Parse("invalid!",out _,out _) &&
             new DXAdvisor.WatchEntries([],[]).Apply(firstRun).WithExamples().Options.Rare.Length == 0,
             "editable watchlist, rare examples and persistent removal");
+        CheckDns(now,Check);
+        CheckRecovery(s,now,Check);
         CheckSources(s,psk,now,Check);
         CheckPacing(s,now,Check);
         var off = new Sources(false,false,false,false,false,false,false,false,false);
@@ -358,11 +377,127 @@ static class Checks
         }
     }
 
+    static void CheckDns(DateTimeOffset now,Action<bool,string> check)
+    {
+        var clock = new ManualTime(now);
+        var fake = new ResponseQueue();
+        var dns = new DnsFallback(fake,clock);
+        const string host = "db1.wspr.live";
+        string? Resolve(string name=host) => dns.Resolve(name,CancellationToken.None).GetAwaiter().GetResult()?.ToString();
+        HttpResponseMessage Answer(string json) => new() { Content=new StringContent(json) };
+        const string success = """{"Status":0,"Answer":[{"type":5,"data":"alias.example"},{"type":1,"TTL":60,"data":"192.0.2.42"}]}""";
+        var enabled = new Sources(PublicDns:true);
+        check(!new Sources().PublicDns && System.Text.Json.JsonSerializer.Deserialize<Sources>(
+            System.Text.Json.JsonSerializer.Serialize(enabled))!.PublicDns && Resolve("internal.local")==null && fake.Requests.Count==0,
+            "DNS fallback is opt-in, persistent and restricted to known service names");
+        fake.Responses.Enqueue(()=>Answer(success));
+        check(Resolve()=="192.0.2.42" && Resolve()=="192.0.2.42" && fake.Requests.Single().AbsoluteUri==
+            "https://cloudflare-dns.com/dns-query?name=db1.wspr.live&type=A","DNS fallback uses Cloudflare first and caches the address");
+        clock.Now=now.AddMinutes(1);
+        fake.Responses.Enqueue(()=>Answer("invalid JSON"));
+        fake.Responses.Enqueue(()=>Answer(success));
+        check(Resolve()=="192.0.2.42" && fake.Requests.Count==3 && fake.Requests.Last().Host=="dns.google",
+            "expired DNS record is refreshed with Google if Cloudflare fails");
+        clock.Now=now.AddMinutes(2);
+        fake.Responses.Enqueue(()=>throw new TaskCanceledException());
+        fake.Responses.Enqueue(()=>Answer("""{"Status":3}"""));
+        check(Resolve()==null && Resolve()==null && fake.Requests.Count==5,"failed DNS lookups pause before retrying");
+        Exception Failure(System.Net.Sockets.SocketError error) => new IOException("test",new System.Net.Sockets.SocketException((int)error));
+        check(DnsFallback.LookupFailed(Failure(System.Net.Sockets.SocketError.TryAgain)) &&
+            DnsFallback.LookupFailed(Failure(System.Net.Sockets.SocketError.HostNotFound)) &&
+            !DnsFallback.LookupFailed(Failure(System.Net.Sockets.SocketError.ConnectionRefused)) &&
+            !DnsFallback.LookupFailed(new HttpRequestException(HttpRequestError.SecureConnectionError)),
+            "only name resolution errors qualify for DNS fallback");
+    }
+
+    static void CheckRecovery(Selection station,DateTimeOffset now,Action<bool,string> check)
+    {
+        var clock = new ManualTime(now);
+        var fake = new ResponseQueue();
+        var probes = new List<(string Host,bool Public)>();
+        bool resolved = false;
+        var input = new Feeds(fake,clock,dnsProbe:(host,enabled) =>
+        {
+            probes.Add((host,enabled));
+            return Task.FromResult(resolved);
+        });
+        var options = new Preferences { Sources=new(false,false,true,false,false,false,false,false,false,true) };
+        Feed Read() => input.Read(station,null,options).GetAwaiter().GetResult().Single();
+        HttpResponseMessage Ok() => new(System.Net.HttpStatusCode.OK) { Content=new StringContent("""{"data":[]}""") };
+        fake.Responses.Enqueue(()=>throw new HttpRequestException(HttpRequestError.NameResolutionError));
+        var offline=Read();
+        check(offline.RetryKind=="DNS" && offline.Detail.Contains("Cloudflare") &&
+            offline.HealthAt(now).Times(now.AddSeconds(2)).Contains("DNS retry in 00:28"),"DNS status and countdown");
+        foreach (int seconds in new[]{30,60,120,300,300})
+        {
+            var due = clock.Now.AddSeconds(seconds);
+            var before = probes.Count;
+            clock.Now=due.AddTicks(-1);
+            check(Read().NextCheck==due && probes.Count==before,"no early DNS probe before "+seconds+" seconds");
+            clock.Now=due;
+            Read();
+            check(probes.Count==before+1 && probes.Last()==("db1.wspr.live",true) && fake.Requests.Count==1,
+                "DNS-only retry without a feed request at "+seconds+" seconds");
+        }
+        resolved=true;
+        clock.Now=clock.Now.AddMinutes(5);
+        fake.Responses.Enqueue(Ok);
+        check(Read() is { Status:"OK",RetryKind:null } && Read().NextCheck==clock.Now.AddMinutes(5) && fake.Requests.Count==2,
+            "DNS recovery fetches once then resumes normal WSPR pacing");
+        var probeCount=probes.Count;
+        clock.Now=clock.Now.AddMinutes(5);
+        foreach (int seconds in new[]{30,60,120,300})
+        {
+            fake.Responses.Enqueue(()=>throw new HttpRequestException(HttpRequestError.ConnectionError));
+            var failed=Read();
+            check(failed.RetryKind=="Connection" && failed.NextCheck==clock.Now.AddSeconds(seconds) && probes.Count==probeCount,
+                "connection retry without DNS probe after "+seconds+" seconds");
+            clock.Now=failed.NextCheck!.Value;
+        }
+        fake.Responses.Enqueue(()=>throw new TaskCanceledException());
+        check(Read().NextCheck==clock.Now.AddMinutes(5),"timeouts retain the normal poll interval");
+        clock.Now=clock.Now.AddMinutes(5);
+        foreach (int minutes in new[]{5,10,20,40,60,60})
+        {
+            fake.Responses.Enqueue(()=>new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+            check(Read().NextCheck==clock.Now.AddMinutes(minutes),"HTTP 503 backoff: "+minutes+" minutes");
+            clock.Now=clock.Now.AddMinutes(minutes);
+        }
+        fake.Responses.Enqueue(Ok);
+        check(Read().ServerFailures==0,"successful fetch resets server backoff");
+        clock.Now=clock.Now.AddMinutes(5);
+        fake.Responses.Enqueue(()=>new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests)
+            { Headers={ RetryAfter=new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(17)) } });
+        var limited=Read();
+        int sent = fake.Requests.Count;
+        clock.Now=clock.Now.AddMinutes(16);
+        check(limited.Status=="Rate limited" && Read().NextCheck==clock.Now.AddMinutes(1) && fake.Requests.Count==sent &&
+            probes.Count==probeCount,"provider retry deadline blocks network retries and probes");
+
+        var pskHttp = new ResponseQueue();
+        var psk = new Feeds(pskHttp,clock,dnsProbe:(_,_) => Task.FromResult(resolved));
+        var history = options with { Sources=options.Sources with { Wspr=false,Psk=true } };
+        List<Feed> Poll() => psk.Read(station with { Watch=["VK1ABC"] },null,history).GetAwaiter().GetResult();
+        pskHttp.Responses.Enqueue(()=>throw new HttpRequestException(HttpRequestError.NameResolutionError));
+        var grid = Poll().First();
+        check(grid.NextCheck==clock.Now.AddSeconds(30) && grid.RetryKind=="DNS", "PSK rotation shows the real grid DNS deadline");
+        resolved=false;
+        clock.Now=clock.Now.AddSeconds(30);
+        check(Poll().First().NextCheck==clock.Now.AddMinutes(1) && pskHttp.Requests.Count==1,"PSK DNS-only retry does not advance rotation");
+        resolved=true;
+        clock.Now=clock.Now.AddMinutes(1);
+        pskHttp.Responses.Enqueue(()=>new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content=new StringContent("<receptionReports/>") });
+        check(Poll().First().Status=="OK" && pskHttp.Requests[0]==pskHttp.Requests[1],"PSK recovery retries the failed query first");
+        clock.Now=clock.Now.AddMinutes(4);
+        Poll();
+        check(pskHttp.Requests.Count==2,"PSK recovery respects the next five-minute snapshot slot");
+    }
+
     static void CheckSources(Selection station,Feed psk, DateTimeOffset now,Action<bool,string> check)
     {
         var clock = new ManualTime(now);
         var fake = new ResponseQueue();
-        var input = new Feeds(fake,clock);
+        var input = new Feeds(fake,clock,dnsProbe:(_,_) => Task.FromResult(true));
         var prefs = new Preferences { Sources=new(false,true,false,false,false,false,false,false,false) };
         var s = station with { Call="",Watch=[] };
         Feed Fetch() => input.Read(s,null,prefs).GetAwaiter().GetResult().Single();
@@ -515,7 +650,7 @@ static class Checks
 
         var kpClock = new ManualTime(DateTimeOffset.Parse("2026-12-31T14:00:00Z"));
         var kpHttp = new ResponseQueue();
-        var solar = new Feeds(kpHttp,kpClock);
+        var solar = new Feeds(kpHttp,kpClock,dnsProbe:(_,_) => Task.FromResult(true));
         Feed ReadWeather() => Scan(solar,s,weather).Single();
         kpHttp.Responses.Enqueue(()=>Reply("""[{"time_tag":"2026-12-31T09:00:00","Kp":3.67},{"time_tag":"2026-12-31T12:00:00","Kp":null},{"time_tag":"2027-01-01T00:00:00","Kp":7}]"""));
         var utc = ReadWeather();
