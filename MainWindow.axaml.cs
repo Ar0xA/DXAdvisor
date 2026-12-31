@@ -274,7 +274,9 @@ public partial class MainWindow : Window
         void Publish(Feed feed) => Dispatcher.UIThread.Post(() =>
         {
             if (closed || run!=generation || !collecting) return;
-            cached = [..cached.Where(f => f.Name!=feed.Name),feed];
+            // The Kp provider can change names during failover, but occupies one slot.
+            static bool WeatherFeed(string name) => name is "NOAA" or "NOAA 1-minute estimate" or "W5MMW";
+            cached = [..cached.Where(f => f.Name!=feed.Name && !(WeatherFeed(feed.Name) && WeatherFeed(f.Name))),feed];
         });
         try
         {
@@ -286,7 +288,7 @@ public partial class MainWindow : Window
             scanError = null;
             nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
             foreach (var report in reports)
-                if (report.NextCheck is {} retry && retry < nextScan && report.Name!="PSK live") nextScan=retry;
+                if (report.RetryKind != null && report.NextCheck is {} retry && retry < nextScan) nextScan=retry;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e)

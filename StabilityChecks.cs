@@ -110,6 +110,5 @@ static class StabilityChecks
         check(Trend(live)==BandTrend.Rising && Trend(live with { CoverageStart=now.AddMinutes(-5) })==BandTrend.Unknown &&
             Trend(live with { Incomplete=true })==BandTrend.Unknown && Trend(live with { Status="Reconnecting" })==BandTrend.Unknown,
             "zero-to-active trend requires continuous untruncated coverage, not a cold start");
-        // Next check
     }
 }

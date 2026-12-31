@@ -30,7 +30,7 @@ Hover over a score or the banner for the six components. One call can appear in 
 | Geographic spread | 15 | Continents, two-letter Maidenhead fields and eight compass sectors. Unknown locations are excluded. |
 | Personal | 10 | Non-beacon stations you heard or that heard you. |
 | WSPR | 5 | Unique beacon calls, including personal paths, with diminishing returns as more beacons report. WSPR does not contribute to the five other components. |
-| Trend | 10 | Distinct regional non-beacon calls in the last 15 minutes versus the preceding 15. Rising ↑, stable → or falling ↓ uses a 20% change relative to the larger count. A dash means no previous evidence or fewer than five calls in both intervals; no trend points are awarded. |
+| Trend | 10 | Distinct regional non-beacon calls in the last 15 minutes versus the preceding 15. Rising ↑, stable → or falling ↓ uses a 20% change relative to the larger count. A rise from zero requires a full 30 minutes of continuous live coverage. Incomplete live history or fewer than five calls in both intervals produces a dash and no trend points. |
 
 Reach and spread are discounted for older observations and samples below five located calls. The banner’s reach is the 90th percentile, not the single farthest report. **DX distance** still sorts by the farthest known path. Kp of 5 or more reduces the final HF score by 10%.
 
@@ -65,6 +65,14 @@ Under **Options → Notifications → Hide stations from**, check any continents
 
 Under **Options → Notifications**, choose which spots qualify, set quiet hours, and control repeat intervals. Spot pop-ups are passive: they do not request focus or intercept clicks. If passive desktop windows are unavailable, alerts appear inside DX Advisor instead. **My own grid** uses the receiver’s four-character square. **Nearby** uses a radius around your locator. Both accept your own decodes. **Options → Distances** sets thresholds per band in kilometres. Use `0` to disable a band’s distance trigger.
 
+## Reliability and recovery
+
+Only one desktop instance can write to the same profile. Settings are saved atomically; the previous readable version is kept as a backup. After a failed settings load, check your station and source selections before monitoring.
+
+Simultaneous notifications are queued, one per call, band and mode. Only displayed alerts start a repeat cooldown. Expired or withdrawn spots leave the queue. Notification candidates are selected independently of the representative dashboard report. A POTA or DXpedition tag does not hide an independently qualifying watched or rare station.
+
+Live history merges matching reports before scoring. A 50,000-report budget evicts from the busiest mode first. **Check sources** reports incomplete live coverage when the budget is exceeded. PSK target snapshots remain eligible until expiry when live reception resumes. The dashboard continues processing live data while HTTP feeds are pending. Changing station settings cancels outstanding collection work.
+
 ## Sources and privacy
 
 **Options → Sources → Network → Use public DNS if the system lookup fails** is off by default. When enabled, failed system lookups for known feed, PSK live and update hosts can use DNS over HTTPS via Cloudflare (1.1.1.1), then Google (8.8.8.8). The resolver receives the hostname, not your callsign, grid or feed query. This may bypass local DNS filtering. It does not change system settings or disable certificate checks. Fallback uses IPv4 and caches answers for up to five minutes. It does not retry HTTP errors, rate limits or TLS failures. Existing feed cooldowns still apply.
@@ -95,7 +103,7 @@ Live monitoring uses a single MQTT connection. Changes to the watchlist, receive
 | [DXpeditions](https://hamdxmap.com/en/expeditions/calendar) | Daily | Matches the calendar’s suggested sync period |
 | Local WSJT-X log | 1 minute | Reads the end of the file locally |
 
-The app normally checks due work roughly once a minute. For HTTP feeds, failed DNS lookups schedule DNS-only checks after 30 seconds, 1 minute, 2 minutes and then every 5 minutes. Connections that fail before a response use the same backoff. After DNS recovers, the next eligible request resumes normal polling. Timeouts retain the existing retry interval. Repeated HTTP 5xx errors double the retry interval up to an hour. HTTP 429 and longer server retry deadlines take precedence. **Check sources** displays retry countdowns during monitoring. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
+The app normally checks due work roughly once a minute. For HTTP feeds, failed DNS lookups schedule DNS-only checks after 30 seconds, 1 minute, 2 minutes and then every 5 minutes. Connection failures use the same backoff, except that PSK history and WSPR keep a five-minute minimum after an ambiguous send. After DNS recovers, the next eligible request resumes normal polling. Timeouts retain the existing retry interval. Repeated HTTP 5xx errors double the retry interval up to an hour. HTTP 429 and longer server retry deadlines take precedence. **Check sources** displays retry countdowns during monitoring. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
 
 ## Build from source
 

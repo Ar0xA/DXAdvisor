@@ -107,6 +107,8 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             lastUsed.TryRemove(url,out _);
             excess--;
         }
+        foreach (var url in lastUsed.Keys)
+            if (!cache.ContainsKey(url)) lastUsed.TryRemove(url,out _);
     }
 
     // The limit applies to the whole PSK service. Read() holds the scan gate while
@@ -273,12 +275,12 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
     async Task<Feed> FetchOnHost(CancellationToken token,string name,string url,string host,int minutes,Func<string,Feed> parse)
     {
         var now = time.GetUtcNow();
-        lastUsed[url] = now;
         if (cache.TryGetValue(url,out var hit) && hit.NextCheck > now) return hit;
         if (limitedUntil.TryGetValue(host,out var resume) && resume > now)
             return (hit ?? new Feed(name,default,[])) with { Status="Rate limited", NextCheck=resume,
                 RetryKind=null,Detail="Requests paused for this service." };
 
+        lastUsed[url] = now;
         Feed Offline(Recovery outage)
         {
             var detail = outage.Kind == "DNS" ? $"DNS lookup failed for {host}. "+
