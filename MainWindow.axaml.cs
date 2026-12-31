@@ -468,7 +468,7 @@ public partial class MainWindow : Window
         if (Notify.IsChecked != true || rules.Quiet(data.Now.LocalDateTime.TimeOfDay)) return;
         foreach (var key in notified.Where(x => x.Value <= data.Now.AddMinutes(-rules.RepeatMinutes)).Select(x => x.Key).ToArray())
             notified.Remove(key);
-        var fresh = data.Alerts.Where(p => p.Spot.Time >= data.Now.AddMinutes(-rules.MaxAgeMinutes) &&
+        var fresh = data.Notifications.Where(p => p.Spot.Time >= data.Now.AddMinutes(-rules.MaxAgeMinutes) &&
             rules.AllowsReceiver(p,config.Station.Grid) && rules.Reason(p) != null &&
             notified.TryAdd($"{p.AlertCall}:{p.Band}:{p.Spot.Mode}",data.Now)).ToList();
         if (fresh.Count == 0) return;

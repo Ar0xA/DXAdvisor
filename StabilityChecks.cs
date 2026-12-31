@@ -11,6 +11,14 @@ static class StabilityChecks
         foreach (var scan in new[]{Analyze(txOnly,rxOnly),Analyze(rxOnly,txOnly)})
             check(scan.Ranking.First().Calls("FT4")==1 && scan.Alerts.Single().Spot is { Snr:-9,TxGrid:"FN42",RxGrid:"JO32AA" },
                 "complementary duplicate reports retain both grids and SNR regardless of order");
+        var watched = station with { Watch=[spot.Tx] };
+        var old = spot with { Time=now.AddMinutes(-18),Rx="PA2RX" };
+        var fresh = spot with { TxGrid="JO22" };
+        var listing = spot with { Source="POTA",Park="US-1234",Rx="",RxGrid="",TxGrid="" };
+        var parkScan = Radio.Analyze(station,[new("POTA",now,[listing]),new("test",now,[old])],now);
+        check(parkScan.Notifications.Single().Spot==listing &&
+            Radio.Analyze(watched,[new("test",now,[old,fresh])],now).Notifications.Single().Spot==fresh,
+            "older DX and receiver reports cannot suppress fresh watch and POTA popups");
         // Next check
     }
 }

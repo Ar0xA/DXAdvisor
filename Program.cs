@@ -29,7 +29,10 @@ record BandRank(string Band, BandScore Breakdown, int Nearby, int Beacons, int P
         .ThenByDescending(b => b.Score).ThenByDescending(b => b.Last).ToArray();
 }
 record Scan(IEnumerable<BandRank> Ranking, IEnumerable<PathReport> Alerts, IEnumerable<PathReport> Heard,
-    IEnumerable<PathReport> Receivers, List<Feed> Sources, double? Kp, DateTimeOffset Now);
+    IEnumerable<PathReport> Receivers, List<Feed> Sources, double? Kp, DateTimeOffset Now)
+{
+    public PathReport[] Notifications { get; init; } = [];
+}
 
 record Selection(string Grid, string Call, string[] Bands, string[] Modes, string[] Watch, int Dx, bool Demo)
 {
@@ -210,7 +213,14 @@ static class Radio
         var ranking = BandRank.Sort(evidence.Select(b => RankBand(b,b.Score(s.Grid,peak,kp))),BandRank.Overall);
         var visible = paths.Where(p => s.Modes.Contains(p.Spot.Mode)).ToList();
         var rules = interests.Options.Popups;
-        var alerts = visible.Where(p => p.Target || p.Dx || p.VhfDistance)
+        var candidates = visible.Where(p => p.Target || p.Dx || p.VhfDistance).ToArray();
+        // An older report preferred by the dashboard must not displace a fresh notification.
+        var notifications = candidates.Where(p => p.Spot.Time >= now.AddMinutes(-rules.MaxAgeMinutes) &&
+                rules.AllowsReceiver(p,s.Grid) && rules.Reason(p) != null &&
+                !Continents.Hidden(p,interests.Options.HiddenContinents))
+            .DistinctBy(p => (p.AlertCall,p.Band,p.Spot.Mode))
+            .OrderByDescending(p => p.Rare).ThenByDescending(p => p.Watch).ThenByDescending(p => p.Expedition).ToArray();
+        var alerts = candidates
             .Where(p => (!p.Expedition && p.Park == null && !p.PossibleEvent) || rules.AllowsReceiver(p,s.Grid) ||
                 (p.Expedition && interests.Options.AlwaysShowExpeditionSpots) ||
                 (p.Park != null && interests.Options.AlwaysShowPotaSpots))
@@ -225,6 +235,6 @@ static class Radio
             .ThenByDescending(p => p.VhfDistance).ToArray();
         return new Scan(ranking, alerts, visible.Where(p => p.Direction == "I heard").DistinctBy(p => (p.Station,p.Band,p.Spot.Mode)),
             visible.Where(p => p.Direction == "Heard me").DistinctBy(p => (p.Station,p.Band,p.Spot.Mode)),
-            feeds, kp, now);
+            feeds, kp, now) { Notifications=notifications };
     }
 }
