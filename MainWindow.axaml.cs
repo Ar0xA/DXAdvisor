@@ -1,5 +1,7 @@
 using Avalonia;
+using Avalonia.Collections;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -37,7 +39,8 @@ public partial class MainWindow : Window
     List<Feed> cached = [];
     DateTimeOffset nextScan;
     string? scanError;
-    bool busy, collecting;
+    bool busy, collecting, refreshPending;
+    readonly DispatcherTimer partialResults = new() { Interval=TimeSpan.FromMilliseconds(250) };
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(5) };
     readonly NotificationQueue notifications = new();
     Settings saved = new Settings(Example with { Grid="", Call="", Watch=[], Demo=false },"",true).WithExamples();
@@ -76,7 +79,11 @@ public partial class MainWindow : Window
             else await EditStation();
         };
         Back.Click += (_,_) => Page(Dashboard);
-        ShowFeeds.Click += (_,_) => Page(Info);
+        ShowFeeds.Click += (_,_) =>
+        {
+            Page(Info);
+            if (current != null) RenderHealth(DateTimeOffset.UtcNow,current.Station,lastHealth);
+        };
         Notify.IsCheckedChanged += (_,_) =>
         {
             if (current == null || current.Station.Demo || current.Notifications == Notify.IsChecked) return;
@@ -85,6 +92,16 @@ public partial class MainWindow : Window
             Persist();
         };
         timer.Tick += (_,_) => Refresh();
+        partialResults.Tick += (_,_) =>
+        {
+            partialResults.Stop();
+            if (collecting) Refresh();
+        };
+        PropertyChanged += (_,e) =>
+        {
+            if (e.Property == WindowStateProperty && e.OldValue is WindowState.Minimized &&
+                current?.Station.Demo == false) Refresh();
+        };
         SkipUpdate.Click += (_,_) =>
         {
             if (availableVersion == null) return;
@@ -106,7 +123,7 @@ public partial class MainWindow : Window
             UpdateStatus.Text = "Open this page in your browser: "+page;
         };
         updateTimer.Tick += async (_,_) => await CheckUpdates();
-        Closed += (_,_) => { closed=true; monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); popup.Dismiss(); };
+        Closed += (_,_) => { closed=true; monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); partialResults.Stop(); popup.Dismiss(); };
         Opened += async (_,_) =>
         {
             if (SettingsStore.Load(FileName,Example,out var recovered) is {} config)
@@ -256,7 +273,8 @@ public partial class MainWindow : Window
         current = settings;
         scanError = null;
         nextScan = DateTimeOffset.MinValue;
-        busy = collecting = false;
+        partialResults.Stop();
+        busy = collecting = refreshPending = false;
         generation++;
         Subscribe(settings,DateTimeOffset.UtcNow,true);
         notifications.Clear(settings.Station.Demo);
@@ -282,7 +300,10 @@ public partial class MainWindow : Window
             if (closed || run!=generation || !collecting) return;
             // The Kp provider can change names during failover, but occupies one slot.
             static bool WeatherFeed(string name) => name is "NOAA" or "NOAA 1-minute estimate" or "W5MMW";
+            if (cached.Any(f => f == feed)) return;
             cached = [..cached.Where(f => f.Name!=feed.Name && !(WeatherFeed(feed.Name) && WeatherFeed(f.Name))),feed];
+            // Batch closely spaced results without waiting for the slowest service.
+            if (!partialResults.IsEnabled) partialResults.Start();
         });
         try
         {
@@ -292,9 +313,7 @@ public partial class MainWindow : Window
             if (closed || run!=generation) return;
             cached = reports;
             scanError = null;
-            nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
-            foreach (var report in reports)
-                if (report.RetryKind != null && report.NextCheck is {} retry && retry < nextScan) nextScan=retry;
+            nextScan = Feed.NextCollection(reports,DateTimeOffset.UtcNow);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e)
@@ -307,6 +326,7 @@ public partial class MainWindow : Window
         {
             if (!closed && run==generation)
             {
+                partialResults.Stop();
                 collecting = false;
                 Refresh();
             }
@@ -318,7 +338,10 @@ public partial class MainWindow : Window
         var run = generation;
         var token = monitoring.Token;
         var config = current;
-        if (config == null || busy || closed) return;
+        if (config == null || closed) return;
+        if (busy) { refreshPending = true; return; }
+        refreshPending = false;
+        var background = !config.Station.Demo && WindowState == WindowState.Minimized;
         busy = true;
         timer.Stop();
         try
@@ -328,11 +351,38 @@ public partial class MainWindow : Window
             else if (!collecting && DateTimeOffset.UtcNow >= nextScan)
                 _ = Collect(config,run,token);
             Subscribe(config,DateTimeOffset.UtcNow);
-            var input = live == null ? cached : [live.Snapshot(), ..cached];
-            var data = await Task.Run(() => Radio.Analyze(s,input,DateTimeOffset.UtcNow,config.Options,token),token);
+            // Keep feeds running while minimized, but skip work that only paints the dashboard.
+            var quiet = config.Options.Popups.Quiet(DateTime.Now.TimeOfDay);
+            if (quiet && popup.IsVisible) popup.Dismiss();
+            if (background && (!config.Notifications || quiet || PauseForFullscreen(config.Options.Popups)))
+            {
+                notifications.Clear();
+                return;
+            }
+            var session = live;
+            var reports = cached;
+            var (data,rows,eligible,health) = await Task.Run(() =>
+            {
+                var input = session == null ? reports : [session.Snapshot(), ..reports];
+                var scan = Radio.Analyze(s,input,DateTimeOffset.UtcNow,config.Options,token,notificationsOnly:background);
+                var candidates = config.Notifications && !s.Demo
+                    ? NotificationQueue.Prepare(scan,config.Options.Popups,s.Grid) : null;
+                return (scan,AlertRows(scan),candidates,background ? null : SourceHealth(scan));
+            },token);
             if (closed || generation != run || config != current) return;
-            Render(data,s);
-            if (!s.Demo && IsEnabled) Alert(data);
+            if (!background) Render(data,s,rows,health);
+            if (eligible != null && IsEnabled)
+            {
+                var rules = config.Options.Popups;
+                if (rules.Quiet(DateTime.Now.TimeOfDay)) notifications.Clear();
+                else if (background || !PauseForFullscreen(rules))
+                {
+                    notifications.Update(data.Now,rules,eligible);
+                    // Let input and the dashboard render before mapping a new window.
+                    if (!popup.IsVisible && data.Notifications.Length > 0)
+                        Dispatcher.UIThread.Post(ShowNextToast,DispatcherPriority.Background);
+                }
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e)
@@ -347,11 +397,18 @@ public partial class MainWindow : Window
         }
         finally
         {
-            if (!closed && generation == run && !config.Station.Demo)
+            if (!closed && generation == run)
             {
                 busy = false;
-                if (config != current) Refresh();
-                else timer.Start();
+                if (!config.Station.Demo)
+                {
+                    if (refreshPending || config != current || background && WindowState != WindowState.Minimized)
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            if (generation == run) Refresh();
+                        },DispatcherPriority.Background);
+                    else timer.Start();
+                }
             }
         }
     }
@@ -419,46 +476,88 @@ public partial class MainWindow : Window
         return row;
     }
 
-    void RenderAlerts(Scan data)
+    static AlertRow[] AlertRows(Scan scan) => scan.Alerts
+        .Select(p => new AlertRow(p,Math.Max(0,(int)(scan.Now-p.Spot.Time).TotalMinutes))).ToArray();
+
+    void RenderAlerts(AlertRow[] rows)
     {
-        // Keep the virtualized list and its scroll position across refreshes.
-        var items = Alerts.Items;
-        int index = 0;
-        foreach (var report in data.Alerts)
+        // Keep small changes local. A burst of thousands of individual collection
+        // notifications can otherwise stall layout even with virtualized rows.
+        const int batchThreshold = 64;
+        var items = Alerts.ItemsSource as AvaloniaList<AlertRow>;
+        Span<int> changed = stackalloc int[batchThreshold];
+        int count = 0;
+        if (items != null && Math.Abs(rows.Length-items.Count) < batchThreshold)
         {
-            var row = new AlertRow(report,Math.Max(0,(int)(data.Now-report.Spot.Time).TotalMinutes));
-            if (index == items.Count) items.Add(row);
-            else if (!row.Equals(items[index])) items[index] = row;
-            index++;
+            for (int i=0;i<Math.Min(rows.Length,items.Count) && count<batchThreshold;i++)
+                if (items[i] != rows[i]) changed[count++] = i;
         }
-        while (items.Count > index) items.RemoveAt(items.Count-1);
-        AlertTitle.Text = $"Spot alerts   {index}";
-        NoAlerts.IsVisible = index == 0;
+        else count = batchThreshold;
+
+        if (items != null && count < batchThreshold)
+        {
+            foreach (var i in changed[..count]) items[i] = rows[i];
+            if (items.Count > rows.Length) items.RemoveRange(rows.Length,items.Count-rows.Length);
+            else if (items.Count < rows.Length) items.AddRange(rows[items.Count..]);
+        }
+        else
+        {
+            var scroll = Alerts.FindDescendantOfType<ScrollViewer>();
+            var offset = scroll?.Offset ?? default;
+            Alerts.ItemsSource = new AvaloniaList<AlertRow>(rows);
+            if (scroll != null && offset.Y > 0) scroll.Offset = offset;
+        }
+        AlertTitle.Text = $"Spot alerts   {rows.Length}";
+        NoAlerts.IsVisible = rows.Length == 0;
     }
 
     static void Reports(StackPanel panel,IEnumerable<PathReport> rows,string empty)
     {
-        panel.Children.Clear();
-        foreach (var p in rows.Take(100)) panel.Children.Add(ReportRow(p));
-        if (panel.Children.Count == 0)
+        int index = 0;
+        foreach (var report in rows.Take(100))
+        {
+            if (index == panel.Children.Count || !report.Equals(panel.Children[index].Tag))
+            {
+                var row = ReportRow(report);
+                row.Tag = report;
+                if (index == panel.Children.Count) panel.Children.Add(row);
+                else panel.Children[index] = row;
+            }
+            index++;
+        }
+        if (index == 0)
+        {
+            if (panel.Children.Count == 1 && panel.Children[0] is TextBlock label && label.Text == empty) return;
+            panel.Children.Clear();
             panel.Children.Add(new TextBlock { Text=empty,TextWrapping=TextWrapping.Wrap,Margin=new(0,12),Foreground=Brush.Parse("#536877") });
+        }
+        else while (panel.Children.Count > index) panel.Children.RemoveAt(panel.Children.Count-1);
     }
 
-    void Render(Scan data,Selection s)
+    static List<Health> SourceHealth(Scan data) =>
+        data.Sources.Select(f => f.HealthAt(data.Now)).OrderByDescending(h => h.Warning).ToList();
+
+    void Render(Scan data,Selection s,AlertRow[]? rows=null,List<Health>? health=null)
     {
         StationLabel.Text = s.Demo ? "SAMPLE DATA" : "YOUR STATION";
         Station.Text = s.Call == "" ? s.Grid : $"{s.Call}  ·  {s.Grid}";
         ToolTip.SetTip(Station,Station.Text);
-        var health = data.Sources.Select(f => f.HealthAt(data.Now)).OrderByDescending(h => h.Warning).ToList();
+        health ??= SourceHealth(data);
+        if (collecting && !s.Demo && current != null) Health.AddPending(health,current.Options.Sources,s);
         SetBandActivity(data,s,health);
-        Weather.Text = data.Kp is double k ? $"Kp {k:0.0}  ·  {(k >= 5 ? "Disturbed" : "Below storm level")}" : "Kp unavailable";
+        Weather.Text = data.Kp is double k ? $"Kp {k:0.0}  ·  {(k >= 5 ? "Disturbed" : "Below storm level")}" :
+            !s.Demo && current?.Options.Sources.Noaa == false ? "Kp off" :
+            health.Any(h => h.Name == "NOAA" && h.State == "Checking") ? "Checking Kp…" : "Kp unavailable";
         var kpSource = data.Sources.FirstOrDefault(f => f.CurrentKp(data.Now) != null);
         ToolTip.SetTip(Weather,kpSource == null ? "See Sources & scoring for Kp status" :
             $"{kpSource.Name} · {kpSource.Observed ?? kpSource.Checked:dd MMM HH:mm} UTC\n{kpSource.Detail}".Trim());
-        RenderAlerts(data);
+        RenderAlerts(rows ?? AlertRows(data));
+        NoAlerts.Text = health.Any(h => h.State == "Checking") ? "Checking for spots…" :
+            "No recent matches. Adjust Spot alerts in Options → Notifications.";
         Reports(Heard,data.Heard,"Waiting for local WSJT-X or PSK Reporter decodes.");
         Reports(Receivers,data.Receivers,s.Call == "" ? "Add your callsign in Station & Bands." : "Waiting for a report of your signal.");
-        ShowHealth(data,s,health);
+        lastHealth = health;
+        RenderHealth(data.Now,s,health);
         Method.Text = """
             Scores compare recent evidence across your selected bands. They are relative indicators, not predicted contact percentages. The primary area is your four-character Maidenhead square. A nearby transmitter or receiver must be within 180 km of your grid center. Distances use locator centers.
 
@@ -480,20 +579,26 @@ public partial class MainWindow : Window
             """;
     }
 
-    void ShowHealth(Scan data,Selection station,List<Health> health)
+    List<Health> lastHealth = [];
+
+    void RenderHealth(DateTimeOffset now,Selection station,List<Health> health)
     {
         var problems = health.Where(h => h.Warning).ToArray();
         bool warn = problems.Length > 0 || scanError != null;
+        var checking = health.Count(h => h.State == "Checking");
         var summary = station.Demo ? "Sample data" : health.Count == 0 ? "No active sources" :
-            $"{health.Count(h => h.Usable)} of {health.Count} sources with usable data";
+            checking == health.Count ? "Checking sources…" :
+            $"{health.Count(h => h.Usable)} of {health.Count} sources with usable data" +
+            (checking > 0 ? $"   ·   {checking} pending" : "");
         if (problems.Length > 0)
         {
             summary += "   ·   "+string.Join(", ",problems.Take(3).Select(h => h.Name+": "+h.State));
             if (problems.Length > 3) summary += $" +{problems.Length-3} more";
         }
-        Status.Text = $"{data.Now:HH:mm} UTC   ·   "+(scanError ?? summary);
+        Status.Text = $"{now:HH:mm} UTC   ·   "+(scanError ?? summary);
         Status.Foreground = Brush.Parse(warn ? "#9A3F0F" : "#526672");
         ShowFeeds.Content = warn ? "Check sources…" : "Sources & scoring";
+        if (!Info.IsVisible) return;
         Sources.Children.Clear();
         if (scanError != null)
             Sources.Children.Add(new TextBlock { Text=scanError, TextWrapping=TextWrapping.Wrap, Foreground=Brushes.DarkRed });
@@ -505,7 +610,7 @@ public partial class MainWindow : Window
             title.Children.Add(Label(item.Name,0,true));
             title.Children.Add(Label(item.State,1,true,color));
             row.Children.Add(title);
-            row.Children.Add(new TextBlock { Text=item.Times(data.Now), FontSize=12,
+            row.Children.Add(new TextBlock { Text=item.Times(now), FontSize=12,
                 Foreground=Brush.Parse("#455F70"), TextWrapping=TextWrapping.Wrap });
             if (item.Description.Length > 0)
                 row.Children.Add(new TextBlock { Text=item.Description,Foreground=Brush.Parse(color),TextWrapping=TextWrapping.Wrap });
@@ -529,17 +634,12 @@ public partial class MainWindow : Window
         }
     }
 
-    void Alert(Scan data)
+    bool PauseForFullscreen(PopupRules rules)
     {
-        var config = current!;
-        var rules = config.Options.Popups;
-        if (Notify.IsChecked != true || rules.Quiet(data.Now.LocalDateTime.TimeOfDay))
-        {
-            notifications.Clear();
-            return;
-        }
-        notifications.Update(data,rules,config.Station.Grid);
-        ShowNextToast();
+        if (!rules.PauseInFullscreen || !Fullscreen.Active(this)) return false;
+        notifications.Pause(DateTimeOffset.UtcNow);
+        if (popup.IsVisible) popup.Dismiss();
+        return true;
     }
 
     void ShowNextToast()
@@ -548,9 +648,12 @@ public partial class MainWindow : Window
             popup.IsVisible) return;
         var rules = current.Options.Popups;
         var now = DateTimeOffset.UtcNow;
-        if (rules.Quiet(now.LocalDateTime.TimeOfDay) || notifications.Next(now,rules) is not {} first) return;
+        if (rules.Quiet(now.LocalDateTime.TimeOfDay) || PauseForFullscreen(rules) ||
+            notifications.Next(now,rules) is not {} first) return;
         _ = popup.ShowNotification(this,InlineToast,rules,first.Message,
-            $"{Details(first,true)}   ·   {first.Direction}",rules.Reason(first)!,first.Observer,ShowNextToast);
-        notifications.Presented(now);
+            $"{Details(first,true)}   ·   {first.Direction}",rules.Reason(first)!,first.Observer,ShowNextToast,
+            presented: () => notifications.Presented(first,DateTimeOffset.UtcNow),
+            allowFallback: () => !closed && IsEnabled && Notify.IsChecked == true &&
+                current?.Options.Popups == rules && !PauseForFullscreen(rules) && notifications.CanFallback(first,DateTimeOffset.UtcNow,rules));
     }
 }

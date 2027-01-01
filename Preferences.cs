@@ -40,6 +40,7 @@ record PopupRules(bool Watch = true, bool Rare = true, bool Expeditions = true, 
     ReceiverScope Scope = ReceiverScope.Anywhere, int RadiusKm = 180, bool Pota = true, bool PossibleEvents = false,
     bool Wspr = true) : AlertRules(Watch,Rare,Expeditions,Events,Dx,TwoMeters,SeventyCm,Pota,PossibleEvents,Wspr)
 {
+    public bool PauseInFullscreen { get; init; }
     public bool UseSystemNotifications { get; init; }
     public PopupPosition Position { get; init; } = PopupPosition.BottomRight;
 
@@ -208,7 +209,10 @@ sealed class Interests
     public string? RareLabel(string call)
     {
         if (rare.TryGetValue(call,out var label)) return label;
-        return prefixes.FirstOrDefault(r => call.StartsWith(r.Call[..^1],StringComparison.Ordinal))?.Label;
+        foreach (var prefix in prefixes)
+            if (call.AsSpan().StartsWith(prefix.Call.AsSpan(0,prefix.Call.Length-1),StringComparison.Ordinal))
+                return prefix.Label;
+        return null;
     }
 
     public string? Park(Spot spot,string band)

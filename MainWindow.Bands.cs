@@ -10,6 +10,11 @@ public partial class MainWindow
     BandRank[] bandRanks = [];
     string[] modeColumns = [];
     string emptyBandLabel = "";
+    bool checkingRegion;
+    string[] renderedColumns = [];
+    string? renderedOrder;
+    Dictionary<string,int> renderedPeaks = [];
+    record BandRow(BandRank Rank,bool Top,DistanceUnit Unit,ProgressBar? Bar,TextBlock? Score);
 
     void SetBandActivity(Scan data,Selection station,List<Health> health)
     {
@@ -24,8 +29,10 @@ public partial class MainWindow
         ToolTip.SetTip(BandHeading,$"Who heard the station? {scope}\nChange under Options → Filters.\nBand scores use regional and personal reports.");
         bandRanks = data.Ranking.ToArray();
         var area = health.Where(f => f.Name is "PSK grid" or "PSK live" or "WSPR").ToArray();
-        emptyBandLabel = area.Length == 0 ? "REGIONAL FEEDS OFF" : area.All(f => f.Warning) ?
-            "REGIONAL FEEDS UNAVAILABLE" : "NO RECENT AREA REPORTS";
+        checkingRegion = area.Any(f => f.State is "Checking" or "Connecting");
+        emptyBandLabel = area.Length == 0 ? "REGIONAL FEEDS OFF" :
+            checkingRegion ? "CHECKING REGIONAL FEEDS" :
+            area.All(f => f.Warning) ? "REGIONAL FEEDS UNAVAILABLE" : "NO RECENT AREA REPORTS";
         var columns = station.Modes.Distinct().ToArray();
         if (!modeColumns.SequenceEqual(columns))
         {
@@ -84,7 +91,7 @@ public partial class MainWindow
         else
         {
             Best.Text = overall ? "Waiting for activity" : distance ? "No known paths" : $"No {by} activity";
-            Reason.Text = "No qualifying paths in the last 30 minutes.";
+            Reason.Text = checkingRegion ? "Waiting for regional reports…" : "No qualifying paths in the last 30 minutes.";
         }
 
         ToolTip.SetTip(Best,active && first != null ? ScoreDetails(first) : null);
@@ -92,31 +99,35 @@ public partial class MainWindow
         var columnWidths = modeColumns.Select(m => m.Length > 4 ? 60 : 44).ToArray();
         BandTable.MinWidth = 46+78+26+columnWidths.Sum()+40+14;
         var widths = "46,*,26,"+string.Join(",",columnWidths)+",40";
-        BandHeaders.Children.Clear();
-        BandHeaders.ColumnDefinitions = new(widths);
-        BandHeaders.ColumnDefinitions[1].MinWidth = 78;
-        BandHeaders.Children.Add(Label("Band",0,true));
-        BandHeaders.Children.Add(Label(distance ? "Farthest" : "Overall",1,true));
-        var trendHeader = Label("Δ",2,true);
-        trendHeader.HorizontalAlignment = HorizontalAlignment.Center;
-        ToolTip.SetTip(trendHeader,"Activity trend · last 15 minutes vs previous 15 minutes");
-        BandHeaders.Children.Add(trendHeader);
-        for (int i=0;i<modeColumns.Length;i++)
+        bool newHeader = renderedOrder != by || !renderedColumns.SequenceEqual(modeColumns);
+        if (newHeader)
         {
-            var mode = modeColumns[i];
-            var header = Label(mode,i+3,true,mode == by ? "#007462" : "#536877");
-            header.HorizontalAlignment = HorizontalAlignment.Center;
-            ToolTip.SetTip(header,$"{mode} · unique calls across area and personal reports");
-            BandHeaders.Children.Add(header);
+            renderedOrder = by;
+            renderedColumns = modeColumns;
+            RenderBandHeaders(by,widths,distance);
         }
-        var continents = Label("Cont.",modeColumns.Length+3,true);
-        continents.HorizontalAlignment = HorizontalAlignment.Center;
-        ToolTip.SetTip(continents,"Continents represented by located non-beacon stations");
-        BandHeaders.Children.Add(continents);
-        Ranking.Children.Clear();
+        bool newLevels = newHeader || !peaks.SequenceEqual(renderedPeaks);
+        renderedPeaks = peaks;
+        int index = 0;
         foreach (var rank in ranks)
         {
             bool top = active && rank == first;
+            // Score decay alone does not require rebuilding every mode cell.
+            if (!newLevels && index < Ranking.Children.Count && Ranking.Children[index] is Grid existing &&
+                existing.Tag is BandRow old && old.Top == top && old.Unit == saved.Options.Unit &&
+                old.Rank.Band == rank.Band && old.Rank.Far == rank.Far &&
+                old.Rank.Breakdown.Change == rank.Breakdown.Change &&
+                old.Rank.Breakdown.Continents == rank.Breakdown.Continents &&
+                old.Rank.Modes.SequenceEqual(rank.Modes))
+            {
+                if (old.Bar != null) old.Bar.Value = rank.Score;
+                if (old.Score != null) old.Score.Text = rank.Last == null ? "—" : $"{rank.Score:0}";
+                ToolTip.SetTip(existing,rank.Last == null ? "No recent evidence" : ScoreDetails(rank));
+                index++;
+                continue;
+            }
+            ProgressBar? bar = null;
+            TextBlock? score = null;
             var row = new Grid { ColumnDefinitions=new(widths), Height=35, Background=Brushes.Transparent };
             row.ColumnDefinitions[1].MinWidth = 78;
             row.Children.Add(Label(rank.Band,0,true,top ? "#007462" : "#233D4C"));
@@ -126,9 +137,10 @@ public partial class MainWindow
             {
                 var track = new Grid { ColumnDefinitions=new("*,30"), Margin=new Thickness(0,0,6,0) };
                 Grid.SetColumn(track,1);
-                track.Children.Add(new ProgressBar { Value=rank.Score, MinWidth=0, Height=7, VerticalAlignment=VerticalAlignment.Center,
-                    Background=Brush.Parse("#E5ECEF"),Foreground=Brush.Parse(top && overall ? "#00987C" : "#5592AA") });
-                var score = Label(rank.Last == null ? "—" : $"{rank.Score:0}",1,true);
+                bar = new ProgressBar { Value=rank.Score, MinWidth=0, Height=7, VerticalAlignment=VerticalAlignment.Center,
+                    Background=Brush.Parse("#E5ECEF"),Foreground=Brush.Parse(top && overall ? "#00987C" : "#5592AA") };
+                track.Children.Add(bar);
+                score = Label(rank.Last == null ? "—" : $"{rank.Score:0}",1,true);
                 score.HorizontalAlignment=HorizontalAlignment.Right;
                 track.Children.Add(score);
                 row.Children.Add(track);
@@ -165,7 +177,36 @@ public partial class MainWindow
             var count = Label(rank.Breakdown.Continents == 0 ? "—" : rank.Breakdown.Continents.ToString(),modeColumns.Length+3);
             count.HorizontalAlignment = HorizontalAlignment.Center;
             row.Children.Add(count);
-            Ranking.Children.Add(row);
+            row.Tag = new BandRow(rank,top,saved.Options.Unit,bar,score);
+            if (index == Ranking.Children.Count) Ranking.Children.Add(row);
+            else Ranking.Children[index] = row;
+            index++;
         }
+        while (Ranking.Children.Count > index) Ranking.Children.RemoveAt(Ranking.Children.Count-1);
+    }
+
+    void RenderBandHeaders(string by,string widths,bool distance)
+    {
+        BandHeaders.Children.Clear();
+        BandHeaders.ColumnDefinitions = new(widths);
+        BandHeaders.ColumnDefinitions[1].MinWidth = 78;
+        BandHeaders.Children.Add(Label("Band",0,true));
+        BandHeaders.Children.Add(Label(distance ? "Farthest" : "Overall",1,true));
+        var trendHeader = Label("Δ",2,true);
+        trendHeader.HorizontalAlignment = HorizontalAlignment.Center;
+        ToolTip.SetTip(trendHeader,"Activity trend · last 15 minutes vs previous 15 minutes");
+        BandHeaders.Children.Add(trendHeader);
+        for (int i=0;i<modeColumns.Length;i++)
+        {
+            var mode = modeColumns[i];
+            var header = Label(mode,i+3,true,mode == by ? "#007462" : "#536877");
+            header.HorizontalAlignment = HorizontalAlignment.Center;
+            ToolTip.SetTip(header,$"{mode} · unique calls across area and personal reports");
+            BandHeaders.Children.Add(header);
+        }
+        var continents = Label("Cont.",modeColumns.Length+3,true);
+        continents.HorizontalAlignment = HorizontalAlignment.Center;
+        ToolTip.SetTip(continents,"Continents represented by located non-beacon stations");
+        BandHeaders.Children.Add(continents);
     }
 }

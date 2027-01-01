@@ -14,10 +14,11 @@ sealed class PassiveToast
     IDisposable? timeout;
     readonly SystemNotifications system = new();
     Task<bool>? pending;
-    public bool IsVisible => pending != null || timeout != null || window != null || inline != null;
+    public bool IsVisible => pending != null || timeout != null;
 
     public async Task<bool> ShowNotification(Window owner,Border fallback,PopupRules rules,string message,
-        string details,string reason,string observer,Action? finished=null,bool preview=false)
+        string details,string reason,string observer,Action? finished=null,bool preview=false,
+        Action? presented=null,Func<bool>? allowFallback=null)
     {
         if (rules.UseSystemNotifications)
         {
@@ -28,13 +29,16 @@ sealed class PassiveToast
             pending = null;
             if (sent)
             {
+                presented?.Invoke();
                 // Space queued alerts even though the desktop controls their lifetime.
                 if (!preview && finished != null)
                     timeout = DispatcherTimer.RunOnce(() => { timeout = null; finished(); },TimeSpan.FromSeconds(10));
                 return true;
             }
+            if (allowFallback != null && !allowFallback()) return false;
         }
         Show(owner,fallback,rules.Position,rules.DurationSeconds,message,details,reason,observer,finished);
+        presented?.Invoke();
         return false;
     }
 
@@ -60,27 +64,35 @@ sealed class PassiveToast
     public void Show(Window owner,Border fallback,PopupPosition position,int seconds,string message,
         string details,string reason,string observer,Action? finished=null)
     {
-        Dismiss();
-        var content = new StackPanel
+        // The timer hands the existing window to the next queued alert. Avoid a
+        // new native surface and a hide/show cycle while another app is active.
+        timeout?.Dispose();
+        if (window == null) Dismiss();
+        var toast = window ?? new Window
+        {
+            FontSize=13,ShowActivated=false,ShowInTaskbar=false,
+            Focusable=false,IsHitTestVisible=false,SystemDecorations=SystemDecorations.None,
+            Topmost=true,CanResize=false,WindowStartupLocation=WindowStartupLocation.Manual,
+            SizeToContent=SizeToContent.Height
+        };
+        toast.Title = message;
+        var content = toast.Content as StackPanel ?? new StackPanel
         {
             Margin=new Thickness(10,6), Spacing=1, Children =
             {
-                new TextBlock { Text=message, FontSize=15, FontWeight=FontWeight.SemiBold,
+                new TextBlock { FontSize=15, FontWeight=FontWeight.SemiBold,
                     Foreground=Brush.Parse("#233D4C"), TextTrimming=TextTrimming.CharacterEllipsis },
-                new TextBlock { Text=details, Foreground=Brush.Parse("#233D4C"), TextWrapping=TextWrapping.Wrap },
-                new TextBlock { Text=reason, Foreground=Brush.Parse("#007462"), FontWeight=FontWeight.SemiBold,
+                new TextBlock { Foreground=Brush.Parse("#233D4C"), TextWrapping=TextWrapping.Wrap },
+                new TextBlock { Foreground=Brush.Parse("#007462"), FontWeight=FontWeight.SemiBold,
                     TextWrapping=TextWrapping.Wrap, MaxLines=2, TextTrimming=TextTrimming.CharacterEllipsis },
-                new TextBlock { Text=observer, Foreground=Brush.Parse("#526672"), TextTrimming=TextTrimming.CharacterEllipsis }
+                new TextBlock { Foreground=Brush.Parse("#526672"), TextTrimming=TextTrimming.CharacterEllipsis }
             }
         };
-        var toast = new Window
-        {
-            Title=message,FontSize=13,ShowActivated=false,ShowInTaskbar=false,
-            Focusable=false,IsHitTestVisible=false,SystemDecorations=SystemDecorations.None,
-            Topmost=true,CanResize=false,WindowStartupLocation=WindowStartupLocation.Manual,
-            SizeToContent=SizeToContent.Height,
-            Content=content
-        };
+        ((TextBlock)content.Children[0]).Text = message;
+        ((TextBlock)content.Children[1]).Text = details;
+        ((TextBlock)content.Children[2]).Text = reason;
+        ((TextBlock)content.Children[3]).Text = observer;
+        if (window == null) toast.Content = content;
         var (horizontal,vertical) = position switch
         {
             PopupPosition.TopLeft => (HorizontalAlignment.Left,VerticalAlignment.Top),
@@ -93,7 +105,7 @@ sealed class PassiveToast
         // Only constrain width. Final font metrics and DPI can change the number of wrapped lines.
         content.Measure(new Size(380,double.PositiveInfinity));
         toast.Width = toast.MinWidth = toast.MaxWidth = Math.Clamp(Math.Ceiling(content.DesiredSize.Width)+1,260,380);
-        if (screen != null && Prepare(toast))
+        if (screen != null && (window != null || Prepare(toast)))
         {
             var area = screen.WorkingArea;
             var scale = screen.Scaling;
@@ -121,13 +133,15 @@ sealed class PassiveToast
             PositionToast(null,EventArgs.Empty);
             content.LayoutUpdated += PositionToast;
             window = toast;
-            toast.Show();
+            if (toast.IsVisible) toast.UpdateLayout();
+            else toast.Show();
             content.LayoutUpdated -= PositionToast;
         }
         else
         {
             toast.Content = null;
             toast.Close();
+            window = null;
             inline = fallback;
             inline.HorizontalAlignment = horizontal;
             inline.VerticalAlignment = vertical;
@@ -136,8 +150,17 @@ sealed class PassiveToast
         }
         timeout = DispatcherTimer.RunOnce(() =>
         {
-            Dismiss();
-            finished?.Invoke();
+            timeout = null;
+            // A synchronous successor installs its own timer or pending request.
+            try { finished?.Invoke(); }
+            finally
+            {
+                if (!IsVisible)
+                {
+                    if (window != null) window.Hide();
+                    else Dismiss();
+                }
+            }
         },TimeSpan.FromSeconds(seconds));
     }
 

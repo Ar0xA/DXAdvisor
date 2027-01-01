@@ -89,6 +89,7 @@
                 <TextBox Name="Repeat" MaxLength="4"/>
               </StackPanel>
             </Grid>
+            <ToggleSwitch Name="PauseInFullscreen" Content="Pause pop-ups during full-screen apps"/>
             <TextBlock Classes="title" Text="Quiet hours"/>
             <Grid ColumnDefinitions="Auto,Auto,Auto,Auto" Margin="0,3">
               <ToggleSwitch Name="Quiet" Content="Use local time from" Margin="0,0,14,0"/>

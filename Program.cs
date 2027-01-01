@@ -115,8 +115,12 @@ static class Radio
     public static readonly string[] Modes = ["FT8","FT4","CW","SSB","FM","RTTY","MSK144","Q65","JT65","JT9","JS8","PSK31","WSPR"];
     public static (double Lat,double Lon)? Position(string grid)
     {
-        if (grid is { Length: 8 } && Regex.IsMatch(grid, @"\A[A-R]{2}[0-9]{2}[A-X]{2}[0-9]{2}\z")) grid = grid[..6];
-        if (!Regex.IsMatch(grid ?? "", @"\A[A-R]{2}[0-9]{2}([A-X]{2})?\z")) return null;
+        // Hot path for every receiver and transmitter. Eight-character locators
+        // use the six-character cell centre, just as they do in the station editor.
+        if (grid is not { Length: 4 or 6 or 8 } || grid[0] is < 'A' or > 'R' || grid[1] is < 'A' or > 'R' ||
+            !char.IsAsciiDigit(grid[2]) || !char.IsAsciiDigit(grid[3]) ||
+            grid.Length >= 6 && (grid[4] is < 'A' or > 'X' || grid[5] is < 'A' or > 'X') ||
+            grid.Length == 8 && (!char.IsAsciiDigit(grid[6]) || !char.IsAsciiDigit(grid[7]))) return null;
         var lat = (grid![1]-'A')*10 + grid[3]-'0'-90;
         var lon = (grid[0]-'A')*20 + (grid[2]-'0')*2-180;
         return grid.Length == 4 ? (lat+.5,lon+1) : (lat+(grid[5]-'A'+.5)/24,lon+(grid[4]-'A'+.5)/12);
@@ -131,15 +135,35 @@ static class Radio
         return (int)Math.Round(12742*Math.Asin(Math.Sqrt(Math.Clamp(h,0,1))));
     }
 
-    static PathReport? Classify(Selection s, Spot p, Interests interests)
+    // A scan sees the same receiving grids many times. Keep the cache local to
+    // this station and snapshot so changing locator never reuses old distances.
+    sealed class ScanDistances(string home)
     {
-        var band = s.Bands.FirstOrDefault(b => p.MHz >= Bands[b].Low && p.MHz <= Bands[b].High);
-        if (band == null || p.Tx == "") return null;
+        readonly Dictionary<string,int?> distances = new(StringComparer.Ordinal);
+        public int? FromHome(string grid)
+        {
+            if (!distances.TryGetValue(grid,out var km))
+                distances[grid] = km = Distance(home,grid);
+            return km;
+        }
+    }
+
+    static PathReport? Classify(Selection s, Spot p, Interests interests, ScanDistances distances)
+    {
+        bool selected = s.Modes.Contains(p.Mode);
+        if ((!selected && p.Mode != "WSPR") || p.Tx == "") return null;
+        string? band = null;
+        foreach (var b in s.Bands)
+        {
+            var range = Bands[b];
+            if (p.MHz >= range.Low && p.MHz <= range.High) { band = b; break; }
+        }
+        if (band == null) return null;
         bool sent = s.Call != "" && p.Tx == s.Call;
         if (sent && p.Source == "POTA") return null;
         bool heard = p.Source == "WSJT-X" || (s.Call != "" && p.Rx == s.Call);
-        var tx = Distance(s.Grid,p.TxGrid);
-        var rx = Distance(s.Grid,p.RxGrid);
+        var tx = distances.FromHome(p.TxGrid);
+        var rx = distances.FromHome(p.RxGrid);
         var rules = interests.Options.Popups;
         var nearReceiver = rx <= 180;
         // The notification radius can admit extra paths without expanding the scoring region.
@@ -148,7 +172,11 @@ static class Radio
         bool outward = sent || (!heard && tx <= 180 && !nearReceiver);
         var station = outward ? p.Rx : p.Tx;
         var km = outward ? rx : tx;
-        bool watch = !sent && s.Watch.Any(w => w.EndsWith('*') ? p.Tx.StartsWith(w[..^1],StringComparison.Ordinal) : p.Tx == w);
+        bool watch = false;
+        if (!sent)
+            foreach (var w in s.Watch)
+                if (w.EndsWith('*') ? p.Tx.AsSpan().StartsWith(w.AsSpan(0,w.Length-1),StringComparison.Ordinal) : p.Tx == w)
+                { watch = true; break; }
         var direction = sent ? "Heard me" : heard ? "I heard" :
             nearReceiver ? "Nearby RX" : tx <= 180 ? "Nearby TX" : "Global";
         var rare = sent ? null : interests.RareLabel(p.Tx);
@@ -158,8 +186,6 @@ static class Radio
         var possible = (rules.PossibleEvents || interests.Options.SpotAlerts.PossibleEvents) && !sent &&
             Interests.PossibleEvent(p.Tx);
         if (direction == "Global" && !alertReceiver && !watch && rare == null && destination == null && park == null && !special && !possible) return null;
-        bool selected = s.Modes.Contains(p.Mode);
-        if (!selected && p.Mode != "WSPR") return null;
         var minimum = interests.Options.Minimum(band,s.Dx);
         var pathKm = sent || heard ? km : Distance(p.TxGrid,p.RxGrid);
         bool distant = selected && (direction != "Global" || alertReceiver) &&
@@ -210,24 +236,26 @@ static class Radio
             reports.Max(p => p.Km),reports.FirstOrDefault()?.Spot.Time,modes);
     }
 
-    public static Scan Analyze(Selection s, List<Feed> feeds, DateTimeOffset now, Preferences? preferences = null, CancellationToken token=default)
+    public static Scan Analyze(Selection s, List<Feed> feeds, DateTimeOffset now, Preferences? preferences = null, CancellationToken token=default, bool notificationsOnly=false)
     {
         var interests = new Interests(preferences ?? new(),feeds,now);
-        var paths = ResolveCluster(feeds,now)
-            .GroupBy(p => p.Key).Select(group => group.Aggregate((a,b) => a.Merge(b)))
-            .OrderByDescending(p => p.Time)
-            .Select(p => { token.ThrowIfCancellationRequested(); return Classify(s,p,interests); })
-            .OfType<PathReport>().ToList();
-        var kp = feeds.Select(f => f.CurrentKp(now)).FirstOrDefault(k => k.HasValue);
-        var byBand = paths.Where(p => p.Direction != "Global" && !p.Spot.InferredMode).ToLookup(p => p.Band);
-        var evidence = s.Bands.Distinct().Select(b => new BandEvidence(b,byBand[b],now)).ToArray();
-        var peak = evidence.Select(b => b.Activity).DefaultIfEmpty().Max();
-        var completeWindow = feeds.Any(f => f.Name=="PSK live" && f.Status=="OK" &&
-            f.CoverageStart <= now.AddMinutes(-30) && f.LastSuccess >= now.AddMinutes(-3));
-        var truncated = feeds.Any(f => f.Name=="PSK live" && f.Incomplete);
-        var ranking = BandRank.Sort(evidence.Select(b => RankBand(b,b.Score(s.Grid,peak,kp,completeWindow,truncated))),BandRank.Overall);
-        var visible = paths.Where(p => s.Modes.Contains(p.Spot.Mode)).ToList();
+        var distances = new ScanDistances(s.Grid);
+        // Merge before classification so complementary grids still combine. Preserve
+        // first-seen order for equal timestamps without a LINQ group per packet.
+        var merged = new Dictionary<(string,string,string,long,double),Spot>();
+        foreach (var spot in ResolveCluster(feeds,now))
+        {
+            token.ThrowIfCancellationRequested();
+            var key = spot.Key;
+            if (!merged.TryAdd(key,spot)) merged[key] = merged[key].Merge(spot);
+        }
         var rules = interests.Options.Popups;
+        var earliest = now.AddMinutes(-rules.MaxAgeMinutes);
+        var reports = notificationsOnly ? merged.Values.Where(p => p.Time >= earliest) : merged.Values;
+        var paths = reports.OrderByDescending(p => p.Time)
+            .Select(p => { token.ThrowIfCancellationRequested(); return Classify(s,p,interests,distances); })
+            .OfType<PathReport>().ToList();
+        var visible = paths.Where(p => s.Modes.Contains(p.Spot.Mode)).ToList();
         var candidates = visible.Where(p => p.Target || p.Dx || p.VhfDistance).ToArray();
         // A direct, located report is stronger evidence than the park grid for the same transmission.
         // Suppress that listing before filtering so it cannot bypass a hidden transmitter location.
@@ -238,12 +266,21 @@ static class Radio
             candidates = candidates.Where(p => p.Spot.Source != "POTA" ||
                 !located.Contains((p.Spot.Tx,p.Band,p.Spot.Mode,p.Spot.Time))).ToArray();
         }
-        var notifications = candidates.Where(p => p.Spot.Time >= now.AddMinutes(-rules.MaxAgeMinutes) &&
+        var notifications = candidates.Where(p => p.Spot.Time >= earliest &&
                 rules.AllowsReceiver(p,s.Grid))
             .Select(rules.Filter).OfType<PathReport>()
             .Where(p => !Continents.Hidden(p,interests.Options.HiddenContinents))
             .DistinctBy(p => (p.AlertCall,p.Band,p.Spot.Mode))
             .OrderByDescending(p => p.Rare).ThenByDescending(p => p.Watch).ThenByDescending(p => p.Expedition).ToArray();
+        if (notificationsOnly) return new Scan([],[],[],[],feeds,null,now) { Notifications=notifications };
+        var kp = feeds.Select(f => f.CurrentKp(now)).FirstOrDefault(k => k.HasValue);
+        var byBand = paths.Where(p => p.Direction != "Global" && !p.Spot.InferredMode).ToLookup(p => p.Band);
+        var evidence = s.Bands.Distinct().Select(b => new BandEvidence(b,byBand[b],now)).ToArray();
+        var peak = evidence.Select(b => b.Activity).DefaultIfEmpty().Max();
+        var completeWindow = feeds.Any(f => f.Name=="PSK live" && f.Status=="OK" &&
+            f.CoverageStart <= now.AddMinutes(-30) && f.LastSuccess >= now.AddMinutes(-3));
+        var truncated = feeds.Any(f => f.Name=="PSK live" && f.Incomplete);
+        var ranking = BandRank.Sort(evidence.Select(b => RankBand(b,b.Score(s.Grid,peak,kp,completeWindow,truncated))),BandRank.Overall);
         var alerts = candidates.Select(interests.Options.SpotAlerts.Filter).OfType<PathReport>()
             .Where(p => p.Watch || p.Rare || p.SpecialEvent || p.Dx || p.VhfDistance ||
                 rules.AllowsReceiver(p,s.Grid) ||

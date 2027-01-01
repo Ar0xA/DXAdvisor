@@ -58,7 +58,7 @@ static class StabilityChecks
             while (queue.Next(now,options.Popups) is {} next)
             {
                 shown.Add(options.Popups.Reason(next)!);
-                queue.Presented(now);
+                queue.Presented(next,now);
             }
             check(scan.Alerts.Count(p => p.Tag=="WATCH")== (watch ? 2 : 0) &&
                 scan.Alerts.Count(p => p.Tag=="RARE")== (rareStations ? 2 : 0) &&
@@ -68,12 +68,159 @@ static class StabilityChecks
         }
     }
 
+    static void CheckDelivery(Selection station,Spot spot,Action<bool,string> check)
+    {
+        var now = spot.Time;
+        var rules = new PopupRules(RepeatMinutes:1);
+        var queue = new NotificationQueue();
+        var batch = Radio.Analyze(station,[new("test",now,[spot,spot with { Tx="K2ABC" }])],now);
+        queue.Update(batch,rules,station.Grid);
+        var first = queue.Next(now,rules)!;
+        var second = batch.Notifications.Single(p => p != first);
+        queue.Clear();
+        queue.Update(batch,rules,station.Grid);
+        check(queue.CanFallback(first,now,rules),"cancelling an unconfirmed request leaves the call eligible");
+        var local = now.LocalDateTime;
+        var quiet = rules with { QuietFrom=local.TimeOfDay,QuietUntil=local.AddHours(1).TimeOfDay };
+        check(!queue.CanFallback(first,now,quiet),"quiet hours beginning during delivery block a delayed fallback");
+        queue.Update(batch with { Notifications=[second] },rules,station.Grid);
+        check(!queue.CanFallback(first,now,rules),"a withdrawn report cannot trigger a delayed fallback");
+        queue.Update(batch,rules,station.Grid);
+        var accepted = now.AddSeconds(4);
+        queue.Presented(first,accepted);
+        check(queue.Next(accepted,rules)==second,"a late desktop reply leaves the new queue head intact");
+        queue.Presented(second,accepted);
+        check(queue.Next(accepted,rules)==null,"a requeued copy cannot duplicate a desktop notification");
+        queue.Update(batch with { Now=now.AddMinutes(1) },rules,station.Grid);
+        check(queue.Next(now.AddMinutes(1),rules)==null,"repeat interval starts at acceptance time");
+        queue.Update(batch with { Now=accepted.AddMinutes(1) },rules,station.Grid);
+        check(queue.Next(accepted.AddMinutes(1),rules)==first,"the call becomes eligible at the repeat boundary");
+        var replacement = first with { Spot=first.Spot with { Rx="PA9RX" } };
+        queue.Update(batch with { Notifications=[replacement] },rules,station.Grid);
+        check(!queue.CanFallback(first,accepted.AddMinutes(1),rules) &&
+            queue.CanFallback(replacement,accepted.AddMinutes(1),rules),"a changed receiver replaces stale fallback text");
+        check(!queue.CanFallback(replacement,now.AddMinutes(11),rules),"a delayed fallback respects maximum spot age");
+    }
+
+    static void CheckBurst(Selection station,Spot spot,Action<bool,string> check)
+    {
+        var now = spot.Time;
+        var watched = station with { Watch=["K1ABC"] };
+        var reports = Enumerable.Range(0,120).Select(i => spot with { Tx=$"W{i%10}A{i/10}" }).ToList();
+        reports.AddRange([spot,spot with { Mode="FT8" },spot with { MHz=14.080 },spot with { Tx="HV0A" }]);
+        var prefs = new Preferences { Rare=[new("HV0A","Test")] };
+        var rules = prefs.Popups;
+        var queue = new NotificationQueue();
+        var batch = Radio.Analyze(watched,[new("test",now,reports)],now,prefs);
+        var background = Radio.Analyze(watched,[new("test",now,reports)],now,prefs,notificationsOnly:true);
+        check(!background.Ranking.Any() && !background.Alerts.Any() &&
+            background.Notifications.SequenceEqual(batch.Notifications),
+            "minimized scans skip dashboard work and retain identical notification candidates");
+        queue.Update(batch,rules,station.Grid);
+        var rare = queue.Next(now,rules)!;
+        check(rare.Rare && batch.Alerts.Count()==124,"a mixed burst keeps every dashboard spot with RARE queued first");
+        queue.Presented(rare,now);
+        reports.Add(spot with { Tx="JA1NEW",Time=now.AddSeconds(1) });
+        foreach (var pinned in new[]{false,true})
+        {
+            batch = Radio.Analyze(watched,[new("test",now,reports)],now.AddSeconds(1),prefs with { KeepRareOnTop=pinned });
+            check(batch.Alerts.Count()==125 && batch.Alerts.First().AlertCall==(pinned ? "HV0A" : "JA1NEW") &&
+                batch.Alerts.Any(p => p.AlertCall=="JA1NEW"),$"fresh DX remains visible after RARE (pinning {pinned})");
+        }
+        var shown = new HashSet<(string,string,string)>();
+        for (var i=1;i<=124;i++)
+        {
+            var time = now.AddSeconds(3*i);
+            queue.Update(batch with { Now=time },rules,station.Grid);
+            if (queue.Next(time,rules) is not {} next) break;
+            shown.Add((next.AlertCall,next.Band,next.Spot.Mode));
+            queue.Presented(next,time);
+        }
+        check(shown.Count==124 && shown.Count(k=>k.Item1=="K1ABC")==3 && shown.Any(k=>k.Item1=="JA1NEW") &&
+            shown.All(k=>k.Item1!="HV0A") && queue.Next(now.AddMinutes(7),rules)==null,
+            "repeated scans drain a mixed burst once per call, band and mode after RARE");
+        queue.Clear(true);
+        queue.Update(batch,rules,station.Grid);
+        queue.Pause(now);
+        queue.Update(batch,rules,station.Grid);
+        var resumed = queue.Next(now.AddSeconds(1),rules)!;
+        queue.Presented(resumed,now.AddSeconds(1));
+        check(resumed.AlertCall=="JA1NEW" && queue.Next(now.AddSeconds(1),rules)==null &&
+            batch.Alerts.Count()==125,"fullscreen pause drops the backlog but keeps dashboard spots and newer pop-ups");
+    }
+
+    static void CheckHistoryLoad(Selection station,Spot spot,Action<bool,string> check)
+    {
+        var now = spot.Time;
+        var history = new SpotHistory();
+        history.Add(spot,now);
+        for (int i=0;i<52000;i++)
+        {
+            // Reverse the order within each minute and replay every tenth packet.
+            var report = spot with { Mode="FT8",Tx=$"W{i%10}A{i/10}",Time=now.AddSeconds(-(i%60)) };
+            history.Add(report,now);
+            if (i%10==0) history.Add(report,now);
+        }
+        var retained = history.Snapshot(now);
+        check(retained.Count==50000 && history.Merged==5200 && history.Dropped==2001 &&
+            retained.Contains(spot) && history.Incomplete(now),"full live history preserves quiet modes and counts duplicate and evicted packets");
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var scan = Radio.Analyze(station,[new("PSK live",now,retained) { Incomplete=true }],now);
+        timer.Stop();
+        check(scan.Notifications.Length==50000 && scan.Alerts.Count()==50000,
+            $"full live history reaches both alert destinations (analysis {timer.ElapsedMilliseconds} ms)");
+        check(history.Snapshot(now.AddMinutes(31)).Count==0 && !history.Incomplete(now.AddMinutes(31)),
+            "a full live history and its truncation warning expire after silence");
+    }
+
+    static void CheckSources(Selection station,DateTimeOffset now,Action<bool,string> check)
+    {
+        var wspr = Feeds.ParseWspr($$"""
+            {"data":[null,{"ts":-1},{"ts":{{now.ToUnixTimeSeconds()}},"frequency":"14095600",
+            "tx_sign":"k1abc","rx_sign":"PA2RX","rx_loc":"JO32","snr":null}]}
+            """);
+        check(wspr.Spots.Single() is { Tx:"K1ABC",Snr:null } && wspr.Skipped==2 &&
+            wspr.HealthAt(now) is { State:"Partial",Usable:true,Warning:true },
+            "WSPR retains good reports alongside malformed packets and missing SNR");
+        var rbn = Feeds.ParseRbn($$"""
+            {"spots":[{},{"timestamp":"{{now:O}}","frequency":"NaN","mode":"CW","callsign":"W1A","spotter":"K1ABC"},
+            {"timestamp":"{{now:O}}","frequency":"7012.6","mode":"cw","callsign":"K1ABC","spotter":"PA2RX","snr":"7"}]}
+            """);
+        check(rbn.Spots.Single() is { Mode:"CW",Snr:7,MHz:7.0126 } && rbn.Skipped==2 &&
+            rbn.HealthAt(now).State=="Partial","RBN reports partial data without dropping usable spots");
+        bool Invalid(Func<Feed> parse)
+        {
+            try { parse(); return false; }
+            catch (FormatException) { return true; }
+        }
+        check(Invalid(()=>Feeds.ParseWspr("""{"data":[{}]}""")) && Invalid(()=>Feeds.ParseRbn("""{"spots":[null]}""")),
+            "fully invalid responses still trigger cached-data recovery");
+        var fast = new Feed("PSK grid",now,[]) { NextCheck=now.AddSeconds(35) };
+        var slow = new Feed("RBN sample",now,[]) { NextCheck=now.AddMinutes(2) };
+        check(Feed.NextCollection([slow,fast],now)==now.AddSeconds(35) &&
+            Feed.NextCollection([slow],now)==now.AddMinutes(1) &&
+            Feed.NextCollection([fast with { NextCheck=now.AddSeconds(-1) }],now)==now.AddSeconds(5),
+            "earliest poll deadline wins without looping on overdue responses");
+        var sources = new Sources(false,true,false,true,true,false,false,false,false);
+        List<Health> health = [fast.HealthAt(now),new Feed("W5MMW",now,[],Kp:2).HealthAt(now)];
+        Health.AddPending(health,sources,station with { Call="" });
+        check(health.Count==3 && health.Single(h=>h.State=="Checking") is {Name:"RBN sample",Warning:false} &&
+            health.Last().Times(now).Contains("Waiting"),"pending sources are visible without duplicating a weather fallback");
+    }
+
     public static void Run(Action<bool,string> check)
     {
         var now = DateTimeOffset.Parse("2026-12-31T14:30:00Z");
         var station = new Selection("JO32AA","PD3AN",["40m","20m"],["FT4","FT8","JS8","PSK31"],[],4000,false);
         var spot = new Spot(now,7.0475,"FT4","K1ABC","PA1RX","FN42","JO32AA");
+        check(Radio.Position("JO32AA22")==Radio.Position("JO32AA") && Radio.Position("RR99XX")!=null &&
+            new[]{"JO3","SS00","JO32YY","JO32AA22x","JO32AAxx","jo32","JO٣٢","JO32 "}.All(g=>Radio.Position(g)==null),
+            "fast locator parsing preserves cell centres and rejects invalid grids");
         CheckWatchAlerts(station,spot,check);
+        CheckDelivery(station,spot,check);
+        CheckSources(station,now,check);
+        CheckBurst(station,spot,check);
+        CheckHistoryLoad(station,spot,check);
         Scan Analyze(params Spot[] spots) => Radio.Analyze(station,[new("test",now,[..spots])],now);
         var txOnly = spot with { RxGrid="",Snr=-9 };
         var rxOnly = spot with { TxGrid="",Source="RBN" };
@@ -108,9 +255,11 @@ static class StabilityChecks
             "legacy popup choices migrate separately from dashboard alerts");
         check(!legacy.Popups.UseSystemNotifications && !new PopupRules().UseSystemNotifications,
             "existing and new installations default to DX Advisor pop-ups");
+        check(!legacy.Popups.PauseInFullscreen && !new PopupRules().PauseInFullscreen,
+            "fullscreen suppression is opt-in for existing and new stations");
         var system = new DXAdvisor.Settings(station with { Demo=false },"",true)
         {
-            Options=legacy with { Popups=legacy.Popups with { UseSystemNotifications=true,DurationSeconds=17 } }
+            Options=legacy with { Popups=legacy.Popups with { UseSystemNotifications=true,PauseInFullscreen=true,DurationSeconds=17 } }
         };
         var restoredSettings = DXAdvisor.SettingsStore.Parse(System.Text.Json.JsonSerializer.Serialize(system),station);
         check(restoredSettings?.Options.Popups == system.Options.Popups,"system notifications preserve custom timing and filters");
@@ -185,7 +334,7 @@ static class StabilityChecks
         var rules = new PopupRules();
         queue.Update(batch,rules,station.Grid);
         var first = queue.Next(now,rules)!;
-        queue.Presented(now);
+        queue.Presented(first,now);
         queue.Update(batch,rules,station.Grid);
         check(queue.Next(now,rules) is {} second && first.AlertCall!=second.AlertCall,
             "only the displayed call enters notification cooldown");

@@ -107,6 +107,7 @@ public partial class OptionsWindow : Window
         Repeat.Text = rules.RepeatMinutes.ToString();
         PopupLocation.SelectedIndex = (int)rules.Position;
         Duration.Text = rules.DurationSeconds.ToString();
+        PauseInFullscreen.IsChecked = rules.PauseInFullscreen;
         Quiet.IsChecked = rules.QuietFrom.HasValue;
         From.Text = (rules.QuietFrom ?? TimeSpan.FromHours(22)).ToString(@"hh\:mm");
         Until.Text = (rules.QuietUntil ?? TimeSpan.FromHours(7)).ToString(@"hh\:mm");
@@ -160,8 +161,20 @@ public partial class OptionsWindow : Window
         };
         var calendar = reports.FirstOrDefault(f => f.Name == "HamDXMap");
         var active = Expedition.ActiveCalls(reports,DateTimeOffset.UtcNow);
-        CalendarStatus.Text = !sources.Calendar ? "Calendar disabled" : calendar == null ? "Start monitoring to load the calendar" :
-            calendar.Status != "OK" ? $"HamDXMap · {calendar.Status}" : $"{active.Length} scheduled calls today · UTC";
+        void UpdateCalendar()
+        {
+            UpdateSwitches();
+            CalendarEntries.IsVisible = Calendar.IsChecked == true;
+            CalendarStatus.Text = Calendar.IsChecked != true ? "Calendar disabled in Sources" :
+                !sources.Calendar ? "Save options to load the calendar" :
+                calendar == null ? "Waiting for the calendar" :
+                calendar.Status != "OK" ? $"HamDXMap · {calendar.Status}" :
+                !calendar.CalendarValid(DateTimeOffset.UtcNow) ? "Calendar out of date" :
+                $"{active.Length} scheduled calls today · UTC";
+        }
+        Calendar.IsCheckedChanged += (_,_) => UpdateCalendar();
+        PotaSource.IsCheckedChanged += (_,_) => UpdateSwitches();
+        UpdateCalendar();
         foreach (var item in active)
         {
             var row = new Grid { ColumnDefinitions=new("155,*,180"), Margin=new Thickness(0,3) };
@@ -188,8 +201,8 @@ public partial class OptionsWindow : Window
     void UpdateSwitches()
     {
         PopupHeading.Opacity = Master.IsChecked == true ? 1 : 0.55;
-        AlwaysShowPotaSpots.IsEnabled = spotAlerts.Pota;
-        AlwaysShowExpeditionSpots.IsEnabled = spotAlerts.Expeditions;
+        AlwaysShowPotaSpots.IsEnabled = spotAlerts.Pota && PotaSource.IsChecked == true;
+        AlwaysShowExpeditionSpots.IsEnabled = spotAlerts.Expeditions && Calendar.IsChecked == true;
     }
 
     void AddAlertRow(string title, Func<AlertRules,bool> read, Func<AlertRules,bool,AlertRules> update, string? tip=null)
@@ -283,6 +296,7 @@ public partial class OptionsWindow : Window
 
     PopupRules PopupSettings(int seconds) => popups with
     {
+        PauseInFullscreen=PauseInFullscreen.IsChecked == true,
         UseSystemNotifications=NotificationStyle.SelectedIndex == 1,
         Position=(PopupPosition)PopupLocation.SelectedIndex, DurationSeconds=seconds
     };

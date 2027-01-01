@@ -413,14 +413,26 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
     {
         using var doc = JsonDocument.Parse(body);
         List<Spot> items = [];
+        int rejected = 0;
         foreach (var row in doc.RootElement.GetProperty("data").EnumerateArray())
         {
-            string Field(string key) => row.GetProperty(key).ToString().ToUpperInvariant();
-            items.Add(new(DateTimeOffset.FromUnixTimeSeconds(long.Parse(Field("ts"))),double.Parse(Field("frequency"))/1e6,
-                "WSPR",Field("tx_sign"),Field("rx_sign"),Field("tx_loc"),Field("rx_loc"),int.Parse(Field("snr")),"WSPR"));
+            string Field(string key) => Text(row,key).ToUpperInvariant();
+            if (!long.TryParse(Field("ts"),out var ts) || ts is < 0 or > 253402300799 ||
+                !Frequency(row,out var hz) || Field("tx_sign")=="" || Field("rx_sign")=="")
+            {
+                rejected++;
+                continue;
+            }
+            items.Add(new(DateTimeOffset.FromUnixTimeSeconds(ts),hz/1e6,"WSPR",Field("tx_sign"),Field("rx_sign"),
+                Field("tx_loc"),Field("rx_loc"),int.TryParse(Field("snr"),out var snr) ? snr : null,"WSPR"));
         }
-        return new("",default,items);
+        if (rejected > 0 && items.Count == 0) throw new FormatException();
+        return new("",default,items) { Skipped=rejected };
     }
+
+    static bool Frequency(JsonElement row,out double value) =>
+        double.TryParse(Text(row,"frequency"),NumberStyles.Float,CultureInfo.InvariantCulture,out value) &&
+        double.IsFinite(value) && value > 0;
 
     static string Text(JsonElement row,string key) => row.ValueKind == JsonValueKind.Object && row.TryGetProperty(key,out var value)
         ? value.ToString().Trim() : "";
@@ -528,11 +540,22 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
     {
         using var doc = JsonDocument.Parse(body);
         List<Spot> items = [];
+        int rejected = 0;
         foreach (var row in doc.RootElement.GetProperty("spots").EnumerateArray())
-            items.Add(new(row.GetProperty("timestamp").GetDateTimeOffset(),row.GetProperty("frequency").GetDouble()/1000,
-                Radio.NormalizeMode(row.GetProperty("mode").ToString()),row.GetProperty("callsign").ToString().ToUpperInvariant(),
-                row.GetProperty("spotter").ToString().ToUpperInvariant(),Snr:row.GetProperty("snr").GetInt32(),Source:"RBN"));
-        return new("",default,items);
+        {
+            string Field(string key) => Text(row,key).ToUpperInvariant();
+            if (!DateTimeOffset.TryParse(Text(row,"timestamp"),CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var stamp) ||
+                !Frequency(row,out var khz) || Field("callsign")=="" || Field("spotter")=="" || Field("mode")=="")
+            {
+                rejected++;
+                continue;
+            }
+            items.Add(new(stamp,khz/1000,Radio.NormalizeMode(Field("mode")),Field("callsign"),Field("spotter"),
+                Snr:int.TryParse(Field("snr"),out var snr) ? snr : null,Source:"RBN"));
+        }
+        if (rejected > 0 && items.Count == 0) throw new FormatException();
+        return new("",default,items) { Skipped=rejected };
     }
 
     async Task<Feed> ReadKp(CancellationToken token)

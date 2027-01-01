@@ -11,6 +11,17 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
     public bool Incomplete { get; init; }
     public int Skipped { get; init; }
 
+    // Wake at the earliest service deadline, including normal polls that would
+    // otherwise slip a full minute when a sibling request takes longer.
+    public static DateTimeOffset NextCollection(IEnumerable<Feed> reports,DateTimeOffset now)
+    {
+        var next = now.AddMinutes(1);
+        foreach (var report in reports)
+            if (report.NextCheck is {} due && due < next)
+                next = due < now.AddSeconds(5) ? now.AddSeconds(5) : due;
+        return next;
+    }
+
     public static bool Recent(DateTimeOffset time, DateTimeOffset now) =>
         time >= now.AddMinutes(-30) && time <= now.AddMinutes(1);
 
@@ -81,8 +92,30 @@ record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status
 record Health(string Name,string State,bool Warning,bool Usable,DateTimeOffset Checked,DateTimeOffset? Success,
     DateTimeOffset? Latest,DateTimeOffset? Next,string Description,string? RetryKind=null)
 {
+    // Only add placeholders for sources that have no cached result yet.
+    public static void AddPending(List<Health> health,Sources sources,Selection station)
+    {
+        void Pending(bool enabled,string name)
+        {
+            if (enabled && !health.Any(h => h.Name == name))
+                health.Add(new Health(name,"Checking",false,false,default,null,null,null,""));
+        }
+        Pending(sources.Psk,"PSK grid");
+        Pending(sources.Psk && station.Call!="","PSK station");
+        Pending(sources.Wspr,"WSPR");
+        Pending(sources.Rbn,"RBN sample");
+        Pending(sources.Rbn && station.Call!="","RBN station");
+        Pending(sources.Cluster,"DX Cluster");
+        Pending(sources.Pota,"POTA");
+        Pending(sources.Pota,"POTA schedule");
+        Pending(sources.Calendar,"HamDXMap");
+        Pending(sources.Log,"WSJT-X");
+        Pending(sources.Noaa && !health.Any(h => h.Name is "NOAA 1-minute estimate" or "W5MMW"),"NOAA");
+    }
+
     public string Times(DateTimeOffset now)
     {
+        if (State == "Checking") return "Waiting for a response…";
         string Stamp(DateTimeOffset? value) => value == null || value == default(DateTimeOffset) ? "—" :
             value.Value.UtcDateTime.Date == now.UtcDateTime.Date ? value.Value.UtcDateTime.ToString("HH:mm:ss") : value.Value.UtcDateTime.ToString("dd MMM HH:mm");
         var check = Name == "PSK live" ? "Connection" : "Checked";

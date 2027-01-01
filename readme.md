@@ -1,4 +1,6 @@
-# DX Advisor 0.4b
+# DX Advisor 0.5b
+
+See the [release plan](https://github.com/Ar0xA/DXAdvisor/blob/0.5b/ROADMAP.md) for milestones and verification criteria.
 
 DX Advisor is a small C# and Avalonia desktop app for amateur radio operators. Enter your Maidenhead locator and it ranks your chosen bands by recent activity around you. You can compare bands while your radio listens on just one.
 
@@ -70,11 +72,15 @@ Choose a notification style under **Options → Pop-ups**. **Test pop-up** previ
 
 Under **Options → Filters**, **My own grid** uses the receiver’s four-character square. **Nearby** uses a radius around your locator. Both accept your own decodes. **Options → Distances** sets thresholds per band in kilometres or miles. Use `0` to disable a band’s distance trigger.
 
+For games or presentations, enable **Options → Pop-ups → Pause pop-ups during full-screen apps**. It is off by default. It pauses both styles while a foreground app is detected in full screen. Spot alerts remain available. DX Advisor drops the queued pop-ups and resumes with new reports. On Linux this relies on the X11 window manager reporting the active window and its full-screen state. Native Wayland apps may be undetectable.
+
+When minimized, DX Advisor keeps collecting reports and checking enabled pop-ups. It skips band scoring and dashboard updates until you restore the window.
+
 ## Reliability and recovery
 
 Only one desktop instance can write to the same profile. Settings are saved atomically; the previous readable version is kept as a backup. After a failed settings load, check your station and source selections before monitoring.
 
-Simultaneous notifications are queued, one per call, band and mode. Only displayed alerts start a repeat cooldown. Expired or withdrawn spots leave the queue. Notification candidates are selected independently of the representative dashboard report. A POTA or DXpedition tag does not hide an independently qualifying watched or rare station.
+Simultaneous notifications are queued, one per call, band and mode. The repeat interval starts when DX Advisor shows a pop-up or the desktop accepts a notification. Do Not Disturb can hide accepted notifications. Expired or withdrawn spots leave the queue. Notification candidates are selected independently of the representative dashboard report. A POTA or DXpedition tag does not hide an independently qualifying watched or rare station.
 
 Live history merges matching reports before scoring. A 50,000-report budget evicts from the busiest mode first. **Check sources** reports incomplete live coverage when the budget is exceeded. PSK target snapshots remain eligible until expiry when live reception resumes. The dashboard continues processing live data while HTTP feeds are pending. Changing station settings cancels outstanding collection work.
 
@@ -108,7 +114,7 @@ Live monitoring uses a single MQTT connection. Changes to the watchlist, receive
 | [DXpeditions](https://hamdxmap.com/en/expeditions/calendar) | Daily | Matches the calendar’s suggested sync period |
 | Local WSJT-X log | 1 minute | Reads the end of the file locally |
 
-The app normally checks due work roughly once a minute. For HTTP feeds, failed DNS lookups schedule DNS-only checks after 30 seconds, 1 minute, 2 minutes and then every 5 minutes. Connection failures use the same backoff, except that PSK history and WSPR keep a five-minute minimum after an ambiguous send. After DNS recovers, the next eligible request resumes normal polling. Timeouts retain the existing retry interval. Repeated HTTP 5xx errors double the retry interval up to an hour. HTTP 429 and longer server retry deadlines take precedence. **Check sources** displays retry countdowns during monitoring. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
+The app checks for due work at least once a minute during normal monitoring, waking earlier for shorter feed deadlines. Source status shows **Checking** while waiting for the first response. WSPR and RBN skip malformed records in otherwise usable responses. For HTTP feeds, failed DNS lookups schedule DNS-only checks after 30 seconds, 1 minute, 2 minutes and then every 5 minutes. Connection failures use the same backoff, except that PSK history and WSPR keep a five-minute minimum after an ambiguous send. After DNS recovers, the next eligible request resumes normal polling. Timeouts retain the existing retry interval. Repeated HTTP 5xx errors double the retry interval up to an hour. HTTP 429 and longer server retry deadlines take precedence. **Check sources** displays retry countdowns during monitoring. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
 
 ## Images
 <img width="1311" height="1042" alt="image" src="https://github.com/user-attachments/assets/e9b2bdc6-37fe-4487-98ce-c75152f757ca" />

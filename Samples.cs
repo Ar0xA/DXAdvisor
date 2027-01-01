@@ -359,6 +359,7 @@ static class Checks
             new DXAdvisor.WatchEntries([],[]).Apply(firstRun).WithExamples().Options.Rare.Length == 0,
             "separate watchlist and rare station editors, rare examples and persistent removal");
         StabilityChecks.Run(Check);
+        CheckPartialRbn(s,now,Check);
         CheckDns(now,Check);
         CheckRecovery(s,now,Check);
         CheckRetention(s,now,Check);
@@ -386,6 +387,30 @@ static class Checks
             IfNoneMatch = message.Headers.IfNoneMatch.FirstOrDefault()?.Tag;
             return Task.FromResult(Responses.Dequeue()());
         }
+    }
+
+    static void CheckPartialRbn(Selection station,DateTimeOffset now,Action<bool,string> check)
+    {
+        var clock = new ManualTime(now);
+        var http = new ResponseQueue();
+        var feeds = new Feeds(http,clock);
+        var options = new Preferences { Sources=new(false,false,false,false,true,false,false,false,false) };
+        Feed Fetch(string rows)
+        {
+            http.Responses.Enqueue(()=>new() { Content=new StringContent($$"""{"spots":[{{rows}}]}""") });
+            return feeds.Read(station with { Call="" },null,options).GetAwaiter().GetResult().Single();
+        }
+        var good = $$"""{"timestamp":"{{now:O}}","frequency":7012.6,"mode":"CW","callsign":"K1ABC","spotter":"PA2RX"}""";
+        var mixed = Fetch("null,"+good);
+        clock.Now = now.AddMinutes(1);
+        var failed = Fetch("{}");
+        check(mixed.Skipped==1 && failed.Status=="Invalid response" && failed.LastSuccess==now &&
+            failed.Spots.Single().Time==now && failed.HealthAt(clock.Now).Usable,
+            "a wholly malformed RBN response keeps earlier valid reports and their timestamps");
+        clock.Now = now.AddMinutes(2);
+        var recovered = Fetch(good);
+        check(recovered.Skipped==0 && recovered.LastSuccess==clock.Now && recovered.HealthAt(clock.Now).State=="OK",
+            "RBN clears the partial-data warning on the next clean response");
     }
 
     static void CheckDns(DateTimeOffset now,Action<bool,string> check)
