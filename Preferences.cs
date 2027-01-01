@@ -40,6 +40,7 @@ record PopupRules(bool Watch = true, bool Rare = true, bool Expeditions = true, 
     ReceiverScope Scope = ReceiverScope.Anywhere, int RadiusKm = 180, bool Pota = true, bool PossibleEvents = false,
     bool Wspr = true) : AlertRules(Watch,Rare,Expeditions,Events,Dx,TwoMeters,SeventyCm,Pota,PossibleEvents,Wspr)
 {
+    public bool UseSystemNotifications { get; init; }
     public PopupPosition Position { get; init; } = PopupPosition.BottomRight;
 
     public bool Valid() => Enum.IsDefined(Position) && Enum.IsDefined(Scope) && RadiusKm is >= 1 and <= 500 &&

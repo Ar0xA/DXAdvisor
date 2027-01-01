@@ -12,10 +12,41 @@ sealed class PassiveToast
     Window? window;
     Border? inline;
     IDisposable? timeout;
-    public bool IsVisible => window != null || inline != null;
+    readonly SystemNotifications system = new();
+    Task<bool>? pending;
+    public bool IsVisible => pending != null || timeout != null || window != null || inline != null;
+
+    public async Task<bool> ShowNotification(Window owner,Border fallback,PopupRules rules,string message,
+        string details,string reason,string observer,Action? finished=null,bool preview=false)
+    {
+        if (rules.UseSystemNotifications)
+        {
+            ClearPresentation();
+            var request = pending = system.TrySend(owner,message,$"{details}\n{reason} · {observer}");
+            var sent = await request;
+            if (pending != request) return false;
+            pending = null;
+            if (sent)
+            {
+                // Space queued alerts even though the desktop controls their lifetime.
+                if (!preview && finished != null)
+                    timeout = DispatcherTimer.RunOnce(() => { timeout = null; finished(); },TimeSpan.FromSeconds(10));
+                return true;
+            }
+        }
+        Show(owner,fallback,rules.Position,rules.DurationSeconds,message,details,reason,observer,finished);
+        return false;
+    }
 
     public void Dismiss()
     {
+        ClearPresentation();
+        system.RemoveIcon();
+    }
+
+    void ClearPresentation()
+    {
+        pending = null;
         timeout?.Dispose();
         timeout = null;
         window?.Close();
@@ -47,6 +78,7 @@ sealed class PassiveToast
             Title=message,FontSize=13,ShowActivated=false,ShowInTaskbar=false,
             Focusable=false,IsHitTestVisible=false,SystemDecorations=SystemDecorations.None,
             Topmost=true,CanResize=false,WindowStartupLocation=WindowStartupLocation.Manual,
+            SizeToContent=SizeToContent.Height,
             Content=content
         };
         var (horizontal,vertical) = position switch
@@ -58,12 +90,10 @@ sealed class PassiveToast
             _ => (HorizontalAlignment.Right,VerticalAlignment.Bottom)
         };
         var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
-        // Measure wrapped text at the final width before the first frame.
+        // Only constrain width. Final font metrics and DPI can change the number of wrapped lines.
         content.Measure(new Size(380,double.PositiveInfinity));
-        toast.Width = toast.MinWidth = toast.MaxWidth = Math.Clamp(Math.Ceiling(content.DesiredSize.Width),260,380);
-        content.Measure(new Size(toast.Width,double.PositiveInfinity));
-        toast.Height = Math.Ceiling(content.DesiredSize.Height);
-        if (screen != null)
+        toast.Width = toast.MinWidth = toast.MaxWidth = Math.Clamp(Math.Ceiling(content.DesiredSize.Width)+1,260,380);
+        if (screen != null && Prepare(toast))
         {
             var area = screen.WorkingArea;
             var scale = screen.Scaling;
@@ -74,18 +104,25 @@ sealed class PassiveToast
                 HorizontalAlignment.Center => area.X + (int)Math.Round((area.Width-toast.Width*scale)/2),
                 _ => area.Right - (int)Math.Round((toast.Width+16)*scale)
             };
-            var y = vertical switch
+            // Anchor from the content during initial layout, before the native window is mapped.
+            void PositionToast(object? sender,EventArgs args)
             {
-                VerticalAlignment.Top => area.Y + margin,
-                VerticalAlignment.Center => area.Y + (int)Math.Round((area.Height-toast.Height*scale)/2),
-                _ => area.Bottom - (int)Math.Round((toast.Height+16)*scale)
-            };
-            toast.Position = new PixelPoint(x,y);
-        }
-        if (screen != null && Prepare(toast))
-        {
+                var height = (int)Math.Round(content.DesiredSize.Height*scale);
+                var y = vertical switch
+                {
+                    VerticalAlignment.Top => area.Y + margin,
+                    VerticalAlignment.Center => area.Y + (area.Height-height)/2,
+                    _ => area.Bottom - height - margin
+                };
+                var point = new PixelPoint(x,y);
+                if (toast.Position != point) toast.Position = point;
+            }
+            content.Measure(new Size(toast.Width,double.PositiveInfinity));
+            PositionToast(null,EventArgs.Empty);
+            content.LayoutUpdated += PositionToast;
             window = toast;
             toast.Show();
+            content.LayoutUpdated -= PositionToast;
         }
         else
         {

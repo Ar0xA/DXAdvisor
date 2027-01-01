@@ -215,6 +215,7 @@ public partial class MainWindow : Window
         }
         else
         {
+            if (current.Options.Popups.UseSystemNotifications != saved.Options.Popups.UseSystemNotifications) popup.Dismiss();
             current = saved;
             Notify.IsChecked = saved.Notifications;
             notifications.Clear();
@@ -548,7 +549,7 @@ public partial class MainWindow : Window
         var rules = current.Options.Popups;
         var now = DateTimeOffset.UtcNow;
         if (rules.Quiet(now.LocalDateTime.TimeOfDay) || notifications.Next(now,rules) is not {} first) return;
-        popup.Show(this,InlineToast,rules.Position,rules.DurationSeconds,first.Message,
+        _ = popup.ShowNotification(this,InlineToast,rules,first.Message,
             $"{Details(first,true)}   ·   {first.Direction}",rules.Reason(first)!,first.Observer,ShowNextToast);
         notifications.Presented(now);
     }

@@ -54,8 +54,16 @@
       <TabItem Name="PopupsTab" Header="Pop-ups">
         <ScrollViewer>
           <StackPanel Spacing="12" Margin="12,8,24,12">
-            <TextBlock Text="Pop-up position and timing" Classes="title"/>
-            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="8">
+            <TextBlock Text="Notification style" Classes="title"/>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+              <ComboBox Name="NotificationStyle" HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="DX Advisor"/>
+                <ComboBoxItem Content="System notifications"/>
+              </ComboBox>
+              <Button Grid.Column="1" Name="TestPopup" Content="Test pop-up" Background="#00594F" Foreground="White"/>
+            </Grid>
+            <TextBlock Name="SystemHelp" Classes="help" Text="Your system controls position and duration. If the service is unavailable, DX Advisor shows the pop-up."/>
+            <Grid Name="CustomPlacement" ColumnDefinitions="*,*" ColumnSpacing="16">
               <StackPanel Spacing="4">
                 <TextBlock Text="Screen position" Classes="field"/>
                 <ComboBox Name="PopupLocation" HorizontalAlignment="Stretch">
@@ -70,16 +78,17 @@
                 <TextBlock Text="Duration · sec (3–60)" Classes="field"/>
                 <TextBox Name="Duration" MaxLength="2"/>
               </StackPanel>
-              <StackPanel Grid.Row="1" Spacing="4">
+            </Grid>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+              <StackPanel Spacing="4">
                 <TextBlock Text="Max spot age · min (1–30)" Classes="field"/>
                 <TextBox Name="MaxAge" MaxLength="2"/>
               </StackPanel>
-              <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+              <StackPanel Grid.Column="1" Spacing="4">
                 <TextBlock Text="Repeat after · min (1–1440)" Classes="field"/>
                 <TextBox Name="Repeat" MaxLength="4"/>
               </StackPanel>
             </Grid>
-            <Button Name="TestPopup" Content="Test pop-up" Background="#00594F" Foreground="White"/>
             <TextBlock Classes="title" Text="Quiet hours"/>
             <Grid ColumnDefinitions="Auto,Auto,Auto,Auto" Margin="0,3">
               <ToggleSwitch Name="Quiet" Content="Use local time from" Margin="0,0,14,0"/>

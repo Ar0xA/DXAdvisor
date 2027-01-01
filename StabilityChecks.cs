@@ -106,6 +106,14 @@ static class StabilityChecks
             """,station)!.Options;
         check(legacy.SpotAlerts.Pota && !legacy.Popups.Pota && legacy.SpotAlerts.PossibleEvents,
             "legacy popup choices migrate separately from dashboard alerts");
+        check(!legacy.Popups.UseSystemNotifications && !new PopupRules().UseSystemNotifications,
+            "existing and new installations default to DX Advisor pop-ups");
+        var system = new DXAdvisor.Settings(station with { Demo=false },"",true)
+        {
+            Options=legacy with { Popups=legacy.Popups with { UseSystemNotifications=true,DurationSeconds=17 } }
+        };
+        var restoredSettings = DXAdvisor.SettingsStore.Parse(System.Text.Json.JsonSerializer.Serialize(system),station);
+        check(restoredSettings?.Options.Popups == system.Options.Popups,"system notifications preserve custom timing and filters");
         var filtered = Radio.Analyze(withWspr,[bothModes],now,legacy);
         check(enabled.Alerts.Count()==2 && enabled.Notifications.Length==2 &&
             filtered.Alerts.Single().Spot==spot && filtered.Notifications.Single().Spot==spot &&

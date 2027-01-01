@@ -13,6 +13,7 @@
     <EmbeddedResource Include="Continents.txt" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.12" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.12" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.2" />
     <PackageReference Include="MQTTnet" Version="4.3.7.1207" />
   </ItemGroup>
 </Project>

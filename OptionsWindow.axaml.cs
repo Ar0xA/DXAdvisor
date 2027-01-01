@@ -77,7 +77,15 @@ public partial class OptionsWindow : Window
 
         var preview = new PassiveToast();
         Closed += (_,_) => preview.Dismiss();
-        TestPopup.Click += (_,_) =>
+        NotificationStyle.SelectionChanged += (_,_) =>
+        {
+            preview.Dismiss();
+            TestPopup.Content = "Test pop-up";
+            CustomPlacement.IsVisible = NotificationStyle.SelectedIndex == 0;
+            SystemHelp.IsVisible = !CustomPlacement.IsVisible;
+        };
+        NotificationStyle.SelectedIndex = rules.UseSystemNotifications ? 1 : 0;
+        TestPopup.Click += async (_,_) =>
         {
             if (preview.IsVisible)
             {
@@ -88,9 +96,12 @@ public partial class OptionsWindow : Window
             if (!ReadDuration(out var seconds)) return;
             Problem.Text = "";
             TestPopup.Content = "Dismiss test";
-            preview.Show(this,PreviewFallback,(PopupPosition)PopupLocation.SelectedIndex,seconds,
+            var selected = PopupSettings(seconds);
+            if (await preview.ShowNotification(this,PreviewFallback,selected,
                 "DX Advisor · Test pop-up",$"{DateTimeOffset.UtcNow:HH:mm} UTC   14.074 MHz   ·   FT8",
-                "Watchlist",$"Sample report · {seconds} seconds",() => TestPopup.Content = "Test pop-up");
+                "Watchlist",selected.UseSystemNotifications ? "Sample report" : $"Sample report · {seconds} seconds",
+                () => TestPopup.Content = "Test pop-up",preview:true))
+                TestPopup.Content = "Test pop-up";
         };
         MaxAge.Text = rules.MaxAgeMinutes.ToString();
         Repeat.Text = rules.RepeatMinutes.ToString();
@@ -260,10 +271,21 @@ public partial class OptionsWindow : Window
     bool ReadDuration(out int seconds)
     {
         if (int.TryParse(Duration.Text,out seconds) && seconds is >= 3 and <= 60) return true;
+        if (NotificationStyle.SelectedIndex == 1)
+        {
+            seconds = popups.DurationSeconds;
+            return true;
+        }
         Invalid("Enter a duration between 3 and 60 seconds.",PopupsTab);
         Duration.Focus();
         return false;
     }
+
+    PopupRules PopupSettings(int seconds) => popups with
+    {
+        UseSystemNotifications=NotificationStyle.SelectedIndex == 1,
+        Position=(PopupPosition)PopupLocation.SelectedIndex, DurationSeconds=seconds
+    };
 
     void Save()
     {
@@ -282,10 +304,9 @@ public partial class OptionsWindow : Window
         }
         int Number(TextBox field) => int.TryParse(field.Text,out var n) ? n : -1;
         var scope = (ReceiverScope)Area.SelectedIndex;
-        var rules = popups with
+        var rules = PopupSettings(seconds) with
         {
-            Position=(PopupPosition)PopupLocation.SelectedIndex,
-            RepeatMinutes=Number(Repeat), MaxAgeMinutes=Number(MaxAge), DurationSeconds=seconds,
+            RepeatMinutes=Number(Repeat), MaxAgeMinutes=Number(MaxAge),
             QuietFrom=start, QuietUntil=end, Scope=scope,
             RadiusKm=scope == ReceiverScope.Nearby ? Number(Radius) : Math.Clamp(Number(Radius),1,500)
         };
