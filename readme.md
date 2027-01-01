@@ -114,8 +114,6 @@ The app normally checks due work roughly once a minute. For HTTP feeds, failed D
 
 ## Build from source
 
-## Build from source
-
 Install the .NET 8 SDK. From the project directory, run the offline checks and launch the app.
 
 ```sh
