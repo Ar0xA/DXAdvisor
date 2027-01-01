@@ -1,6 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="DXAdvisor.OptionsWindow" Title="DX Advisor · Options"
-        Width="734" Height="614" MinWidth="674" MinHeight="480" WindowStartupLocation="CenterOwner"
+        Width="842" Height="660" MinWidth="730" MinHeight="510" WindowStartupLocation="CenterOwner"
         Background="#F3F6F8" Foreground="#162C3A" FontSize="13">
   <Window.Styles>
     <Style Selector="Button">
@@ -24,28 +24,77 @@
       <Setter Property="FontSize" Value="14"/>
       <Setter Property="Padding" Value="11,10"/>
     </Style>
-    <Style Selector="CheckBox">
+    <Style Selector="ToggleSwitch">
       <Setter Property="MinWidth" Value="0"/>
-    </Style>
-    <Style Selector="ListBoxItem">
-      <Setter Property="Padding" Value="12,7,24,7"/>
     </Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,*,Auto">
     <Border Background="#102F40" Padding="22,13">
-      <Grid ColumnDefinitions="*,Auto">
-        <TextBlock Text="Options" FontSize="21" Foreground="White" FontWeight="Bold" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="1" Name="ScopeLabel" Foreground="#D7F3E9" VerticalAlignment="Center"/>
-      </Grid>
+      <TextBlock Text="Options" FontSize="21" Foreground="White" FontWeight="Bold"/>
     </Border>
-    <TabControl Grid.Row="1" Name="Tabs" Margin="18,2,18,8">
+    <TabControl Grid.Row="1" Name="Tabs" TabStripPlacement="Left" Margin="10,12,8,8">
       <TabItem Header="Notifications">
         <ScrollViewer>
           <StackPanel Spacing="8" Margin="6,8,24,12">
-            <StackPanel Orientation="Horizontal" Spacing="36">
-              <CheckBox Name="Master" Content="Show desktop pop-ups" FontWeight="SemiBold" FontSize="15"/>
-              <TextBlock Classes="field" Text="Pop-ups leave the keyboard and mouse with your active window."/>
-            </StackPanel>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <ToggleSwitch Name="Master" Content="Desktop pop-ups" FontWeight="SemiBold" FontSize="15"/>
+              <Button Grid.Column="1" Name="EditWatchlist" Content="Edit watchlist and rare stations…"/>
+            </Grid>
+            <Border Background="White" CornerRadius="8" Padding="14,8">
+              <Grid Name="AlertGrid" ColumnDefinitions="*,100,92" RowDefinitions="Auto">
+                <TextBlock Text="Notify me about" Classes="title" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Text="Spot alerts" Classes="field" HorizontalAlignment="Center"/>
+                <TextBlock Grid.Column="2" Name="PopupHeading" Text="Pop-ups" Classes="field" HorizontalAlignment="Center"/>
+              </Grid>
+            </Border>
+            <TextBlock Classes="help" Text="WSPR reports must match an enabled alert type. Select WSPR in Station &amp; Bands to receive them."/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Name="PopupsTab" Header="Pop-ups">
+        <ScrollViewer>
+          <StackPanel Spacing="12" Margin="12,8,24,12">
+            <TextBlock Text="Pop-up position and timing" Classes="title"/>
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="8">
+              <StackPanel Spacing="4">
+                <TextBlock Text="Screen position" Classes="field"/>
+                <ComboBox Name="PopupLocation" HorizontalAlignment="Stretch">
+                  <ComboBoxItem Content="Top left"/>
+                  <ComboBoxItem Content="Top right"/>
+                  <ComboBoxItem Content="Bottom left"/>
+                  <ComboBoxItem Content="Bottom right"/>
+                  <ComboBoxItem Content="Center of screen"/>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Text="Duration · sec (3–60)" Classes="field"/>
+                <TextBox Name="Duration" MaxLength="2"/>
+              </StackPanel>
+              <StackPanel Grid.Row="1" Spacing="4">
+                <TextBlock Text="Max spot age · min (1–30)" Classes="field"/>
+                <TextBox Name="MaxAge" MaxLength="2"/>
+              </StackPanel>
+              <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                <TextBlock Text="Repeat after · min (1–1440)" Classes="field"/>
+                <TextBox Name="Repeat" MaxLength="4"/>
+              </StackPanel>
+            </Grid>
+            <Button Name="TestPopup" Content="Test pop-up" Background="#00594F" Foreground="White"/>
+            <TextBlock Classes="title" Text="Quiet hours"/>
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto" Margin="0,3">
+              <ToggleSwitch Name="Quiet" Content="Use local time from" Margin="0,0,14,0"/>
+              <TextBox Grid.Column="1" Name="From" Width="86" MaxLength="5" Watermark="22:00"/>
+              <TextBlock Grid.Column="2" Text="to" VerticalAlignment="Center" Margin="10,0"/>
+              <TextBox Grid.Column="3" Name="Until" Width="86" MaxLength="5" Watermark="07:00"/>
+            </Grid>
+            <TextBlock Classes="help" Text="Pop-ups follow your bands and modes. The dashboard keeps showing spots during quiet hours. Repeats are tracked per call, band and mode."/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Name="FiltersTab" Header="Filters">
+        <ScrollViewer>
+          <StackPanel Spacing="12" Margin="12,8,24,12">
+            <TextBlock Classes="title" Text="Receiver filter"/>
             <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" Margin="0,3">
               <StackPanel Spacing="5">
                 <TextBlock Text="Who heard the station?" Classes="field"/>
@@ -56,7 +105,7 @@
                 </ComboBox>
               </StackPanel>
               <StackPanel Grid.Column="1" Margin="16,0,0,0" Spacing="5">
-                <TextBlock Text="Nearby radius in km  ·  1–500" Classes="field"/>
+                <TextBlock Text="Radius · km (1–500)" Classes="field"/>
                 <TextBox Name="Radius" MaxLength="3"/>
               </StackPanel>
               <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="help" Name="AreaHelp" Margin="0,6"/>
@@ -65,49 +114,14 @@
               <TextBlock Classes="title" Text="Hide stations from" VerticalAlignment="Center"/>
               <Button Grid.Column="1" Name="ShowAllContinents" Content="Show all"/>
             </Grid>
-            <TextBlock Classes="help" Text="Checked continents are hidden from Spot alerts and desktop notifications. This filters the station, not the spotter. Unknown locations stay visible."/>
+            <TextBlock Classes="help" Text="Turn on a continent to hide its stations from Spot alerts and desktop notifications. This filters the station, not the spotter. Unknown locations stay visible."/>
             <Grid Name="ContinentFilters" ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto"/>
-            <TextBlock Text="Notify me about" Classes="title"/>
-            <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto">
-              <CheckBox Name="Watch" Content="Watchlist"/>
-              <CheckBox Grid.Column="1" Name="Rare" Content="Rare stations"/>
-              <CheckBox Grid.Column="2" Name="Expeditions" Content="Notify on DXpedition spots"/>
-              <CheckBox Grid.Row="1" Name="Events" Content="US 1×1 events"/>
-              <CheckBox Grid.Row="1" Grid.Column="1" Name="Distance" Content="DX distance"/>
-              <CheckBox Grid.Row="1" Grid.Column="2" Name="Vhf" Content="2m distance"/>
-              <CheckBox Grid.Row="2" Grid.Column="1" Name="PotaAlerts" Content="POTA spots"/>
-              <CheckBox Grid.Row="2" Grid.Column="2" Name="PossibleEvents" Content="Possible special events"
-                        ToolTip.Tip="Spot and notify on anniversary-style calls such as PA100RADIO. Pattern matches are not verified events."/>
-              <CheckBox Grid.Row="2" Name="Uhf" Content="70cm distance"/>
-            </Grid>
-            <CheckBox Name="AlwaysShowPotaSpots" Content="Always spot alert POTA"/>
-            <TextBlock Classes="help" Text="Show POTA spots from all receivers in Spot alerts, including listings without a receiver grid. Desktop notifications still follow “Who heard the station?”"/>
-            <TextBlock Text="Timing" Classes="title"/>
-            <Grid ColumnDefinitions="*,*,*">
-              <StackPanel Spacing="4" Margin="0,0,12,0">
-                <TextBlock Text="Max spot age · min" Classes="field"/>
-                <TextBox Name="MaxAge" MaxLength="2"/>
-              </StackPanel>
-              <StackPanel Grid.Column="1" Spacing="4" Margin="0,0,12,0">
-                <TextBlock Text="Repeat after · min" Classes="field"/>
-                <TextBox Name="Repeat" MaxLength="4"/>
-              </StackPanel>
-              <StackPanel Grid.Column="2" Spacing="4">
-                <TextBlock Text="Stay visible · sec" Classes="field"/>
-                <TextBox Name="Duration" MaxLength="2"/>
-              </StackPanel>
-            </Grid>
-            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto" Margin="0,3">
-              <CheckBox Name="Quiet" Content="Quiet hours, local time" Margin="0,0,14,0"/>
-              <TextBox Grid.Column="1" Name="From" Width="86" MaxLength="5" Watermark="22:00"/>
-              <TextBlock Grid.Column="2" Text="to" VerticalAlignment="Center" Margin="10,0"/>
-              <TextBox Grid.Column="3" Name="Until" Width="86" MaxLength="5" Watermark="07:00"/>
-            </Grid>
-            <TextBlock Classes="help" Text="Pop-ups follow your bands and modes. The dashboard keeps showing spots during quiet hours. Repeats are tracked per call, band and mode."/>
+            <ToggleSwitch Name="AlwaysShowPotaSpots" Content="Include worldwide POTA spots"/>
+            <TextBlock Classes="help" Text="Include POTA listings without a receiver grid in Spot alerts. Pop-ups still follow the receiver filter."/>
           </StackPanel>
         </ScrollViewer>
       </TabItem>
-      <TabItem Header="Distances">
+      <TabItem Name="DistancesTab" Header="Distances">
         <ScrollViewer>
           <StackPanel Margin="6,12,24,12" Spacing="9">
             <Grid ColumnDefinitions="*,Auto,Auto">
@@ -125,53 +139,23 @@
           </StackPanel>
         </ScrollViewer>
       </TabItem>
-      <TabItem Header="Watchlist">
-        <Grid Margin="6,12" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto">
-          <Grid ColumnDefinitions="*,Auto">
-            <TextBlock Classes="title" Text="My rare stations" VerticalAlignment="Center"/>
-            <Button Grid.Column="1" Name="EditWatchlist" Content="Edit watchlist…"/>
-          </Grid>
-          <TextBlock Grid.Row="1" Classes="help" Margin="0,6,0,10"
-            Text="Exact calls get worldwide PSK live coverage. A prefix such as 3Y0* matches spots received from your sources. Select a row to edit it."/>
-          <Grid Grid.Row="2" ColumnDefinitions="156,*,Auto" Margin="0,0,0,10">
-            <TextBox Name="RareCall" MaxLength="19" Watermark="Call or prefix"/>
-            <TextBox Grid.Column="1" Name="RareNote" Margin="10,0" MaxLength="48" Watermark="Label, e.g. Bouvet Island"/>
-            <Button Grid.Column="2" Name="AddStation" Content="Add station"/>
-          </Grid>
-          <ListBox Grid.Row="3" Name="RareList" Background="White"/>
-          <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" Margin="0,10,0,0">
-            <TextBlock Classes="help" Name="RareCount" VerticalAlignment="Center"/>
-            <Button Grid.Column="1" Name="NewEntry" Content="Clear selection" Margin="0,0,8,0"/>
-            <Button Grid.Column="2" Name="RemoveStation" Content="Remove"/>
-          </Grid>
-          <TextBlock Grid.Row="5" Classes="help" Text="Edit watchlist includes regular calls, prefixes and rare stations. Save options to apply your changes." Margin="0,10,0,0"/>
-        </Grid>
-      </TabItem>
-      <TabItem Header="Cards">
-        <StackPanel Margin="10,18" Spacing="12">
-          <TextBlock Classes="title" Text="Dashboard layout"/>
-          <TextBlock Classes="help" Text="Drag the dotted handle on any card onto another card to swap them. Drag the divider between cards to change their size."/>
-          <Button Name="ResetCards" Content="Reset all cards"/>
-          <TextBlock Classes="help" Name="ResetLabel" Text="Restore Band activity on the left, Spot alerts above I heard on the right, and the original proportions."/>
-        </StackPanel>
-      </TabItem>
       <TabItem Header="Sources">
         <ScrollViewer>
           <StackPanel Margin="6,12,24,12" Spacing="5">
             <TextBlock Classes="title" Text="Spot networks"/>
-            <CheckBox Name="Live" Content="PSK Reporter live · station, grid and exact calls via MQTT"/>
-            <CheckBox Name="Psk" Content="PSK Reporter history · grid and station, with exact-call fallback if live is unavailable"/>
-            <CheckBox Name="Wspr" Content="WSPR.live · beacon reports"/>
-            <CheckBox Name="Rbn" Content="Reverse Beacon Network · my call and a sample of 500 recent spots"/>
-            <CheckBox Name="PotaSource" Content="Parks on the Air (POTA) · spots, schedule and CQ POTA detection"/>
-            <CheckBox Name="Cluster" Content="DX Cluster · G7VRD reports and park references"/>
-            <CheckBox Name="Calendar" Content="HamDXMap · identify current DXpeditions"/>
+            <ToggleSwitch Name="Live" Content="PSK Reporter live · station, grid and exact calls via MQTT"/>
+            <ToggleSwitch Name="Psk" Content="PSK Reporter history · grid and station, with exact-call fallback if live is unavailable"/>
+            <ToggleSwitch Name="Wspr" Content="WSPR.live · beacon reports"/>
+            <ToggleSwitch Name="Rbn" Content="Reverse Beacon Network · my call and a sample of 500 recent spots"/>
+            <ToggleSwitch Name="PotaSource" Content="Parks on the Air (POTA) · spots, schedule and CQ POTA detection"/>
+            <ToggleSwitch Name="Cluster" Content="DX Cluster · G7VRD reports and park references"/>
+            <ToggleSwitch Name="Calendar" Content="HamDXMap · identify current DXpeditions"/>
             <TextBlock Classes="title" Text="Conditions and local data" Margin="0,10,0,0"/>
-            <CheckBox Name="Noaa" Content="Planetary Kp · NOAA SWPC with W5MMW backup"/>
-            <CheckBox Name="Log" Content="WSJT-X · read local ALL.TXT"/>
+            <ToggleSwitch Name="Noaa" Content="Planetary Kp · NOAA SWPC with W5MMW backup"/>
+            <ToggleSwitch Name="Log" Content="WSJT-X · read local ALL.TXT"/>
             <TextBlock Classes="help" Text="WSJT-X reads your local file. PSK Reporter gets your grid and selected calls. WSPR.live gets your grid. RBN via Carrier Wave gets your station call. WSPR spots can also arrive from PSK Reporter." Margin="0,10,0,0"/>
             <TextBlock Classes="title" Text="Network" Margin="0,10,0,0"/>
-            <CheckBox Name="PublicDns" Content="Use public DNS if the system lookup fails"/>
+            <ToggleSwitch Name="PublicDns" Content="Use public DNS if the system lookup fails"/>
             <TextBlock Classes="help" Text="Tries Cloudflare (1.1.1.1), then Google (8.8.8.8) over HTTPS. This shares service hostnames with those providers and may bypass local DNS filters. It does not change your computer’s DNS settings."/>
             <TextBlock Classes="help" Text="Check Sources &amp; scoring on the dashboard for the last response from each enabled service."/>
           </StackPanel>
@@ -181,15 +165,26 @@
         <Grid Margin="6,12" RowDefinitions="Auto,Auto,*,Auto">
           <TextBlock Name="CalendarStatus" Classes="title"/>
           <StackPanel Grid.Row="1" Margin="0,6,0,10" Spacing="4">
-            <CheckBox Name="AlwaysShowExpeditionSpots" Content="Always show DXpedition spots"/>
-            <TextBlock Classes="help" Text="By default, Spot alerts follows “Who heard the station?” under Notifications. Check this box to show DXpedition spots from all receivers without changing pop-up notifications."/>
+            <ToggleSwitch Name="AlwaysShowExpeditionSpots" Content="Include worldwide DXpedition spots"/>
+            <TextBlock Classes="help" Text="Include all receivers in DXpedition spot alerts. Pop-ups still follow the receiver filter."/>
             <TextBlock Classes="help" Text="Scheduled calls are watched during the listed UTC dates. The schedule alone never triggers an alert."/>
           </StackPanel>
           <ScrollViewer Grid.Row="2"><StackPanel Name="CalendarEntries" Margin="0,0,34,0" Spacing="8"/></ScrollViewer>
           <TextBlock Grid.Row="3" Classes="help" Text="Calendar by HamDXMap · refreshed daily. DX Advisor also recognizes US 1×1 special-event calls from incoming reports." Margin="0,10,0,0"/>
         </Grid>
       </TabItem>
+      <TabItem Header="Appearance">
+        <StackPanel Margin="10,18" Spacing="12">
+          <TextBlock Classes="title" Text="Dashboard layout"/>
+          <TextBlock Classes="help" Text="Drag the dotted handle on any card onto another card to swap them. Drag the divider between cards to change their size."/>
+          <Button Name="ResetCards" Content="Reset all cards"/>
+          <TextBlock Classes="help" Name="ResetLabel" Text="Restore Band activity on the left, Spot alerts above I heard on the right, and the original proportions."/>
+        </StackPanel>
+      </TabItem>
     </TabControl>
+    <Border Name="PreviewFallback" Grid.RowSpan="3" IsHitTestVisible="False" IsVisible="False"
+            ZIndex="2" MinWidth="260" MaxWidth="380" Margin="16" Background="White"
+            BorderBrush="#006158" BorderThickness="2" CornerRadius="8"/>
     <Border Grid.Row="2" Padding="22,12" Background="White">
       <Grid ColumnDefinitions="*,Auto,Auto">
         <TextBlock Name="Problem" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#9E3216"/>

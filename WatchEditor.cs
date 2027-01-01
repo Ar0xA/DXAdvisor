@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace DXAdvisor;
 
-record WatchEntries(string[] Watch, RareStation[] Rare)
+record WatchEntries(string[] Watch, RareStation[] Rare, bool KeepRareOnTop=false)
 {
     // Calls are monitoring targets. Only a fresh report can generate an alert.
     public static readonly RareStation[] Examples =
@@ -22,55 +22,52 @@ record WatchEntries(string[] Watch, RareStation[] Rare)
         new("FT8WW","Crozet Islands")
     ];
 
-    public static WatchEntries From(Settings s) => new(s.Station.Watch,s.Options.Rare);
+    public static WatchEntries From(Settings s) => new(s.Station.Watch,s.Options.Rare,s.Options.KeepRareOnTop);
     public Settings Apply(Settings s) => s with
     {
         Station=s.Station with { Watch=Watch },
-        Options=s.Options with { Rare=Rare },
+        Options=s.Options with { Rare=Rare, KeepRareOnTop=KeepRareOnTop },
         WatchInitialized=true
     };
 
-    public string Format() => string.Join("\n", Watch.Concat(Rare.Select(x => $"{x.Call} | {x.Label}")));
+    public static string FormatRare(IEnumerable<RareStation> stations) =>
+        string.Join("\n",stations.Select(r => r.Label == "" ? r.Call : $"{r.Call} | {r.Label}"));
 
-    public static bool Parse(string? text,out WatchEntries result,out string error)
+    public static bool ParseWatch(string? text,out string[] calls,out string error)
     {
-        var calls = new List<string>();
+        calls = (text ?? "").ToUpperInvariant()
+            .Split(new char[] {',',';',' ','\t','\r','\n'},StringSplitOptions.RemoveEmptyEntries)
+            .Distinct().ToArray();
+        var invalid = calls.FirstOrDefault(call => !Regex.IsMatch(call,@"\A[A-Z0-9/]{2,18}\*?\z"));
+        if (invalid != null)
+            error = $"Check “{invalid}”. Enter calls or prefixes here. Add labeled entries under Rare stations.";
+        else if (calls.Length > 30) error = "The watchlist holds up to 30 entries.";
+        else error = "";
+        return error == "";
+    }
+
+    public static bool ParseRare(string? text,out RareStation[] stations,out string error)
+    {
         var rare = new List<RareStation>();
-        result = new([],[]);
+        stations = [];
         var seen = new HashSet<string>();
         foreach (var line in (text ?? "").Split('\n',StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             var fields = line.Split('|',2,StringSplitOptions.TrimEntries);
-            var call = fields[0].ToUpperInvariant();
-            if (fields.Length == 2)
+            var station = new RareStation(fields[0].ToUpperInvariant(),fields.Length == 2 ? fields[1] : "");
+            if (!station.Valid() || !seen.Add(station.Call))
             {
-                var station = new RareStation(call,fields[1]);
-                if (!station.Valid() || !seen.Add(call))
-                {
-                    error = $"Check rare entry “{call}”. Use a unique call or prefix and up to 48 label characters.";
-                    return false;
-                }
-                rare.Add(station);
+                error = $"Check rare entry “{station.Call}”. Use a unique call or prefix and up to 48 label characters.";
+                return false;
             }
-            else
-            {
-                foreach (var item in call.Split(new char[] {',',';',' ','\t'},StringSplitOptions.RemoveEmptyEntries))
-                {
-                    if (!Regex.IsMatch(item,@"\A[A-Z0-9/]{2,18}\*?\z"))
-                    {
-                        error = $"Check “{item}”. Use an exact call or a prefix ending with *.";
-                        return false;
-                    }
-                    if (!calls.Contains(item)) calls.Add(item);
-                }
-            }
+            rare.Add(station);
         }
-        if (calls.Count > 30 || rare.Count > 100)
+        if (rare.Count > 100)
         {
-            error = "Use up to 30 regular entries and 100 labeled rare stations.";
+            error = "The rare list holds up to 100 entries.";
             return false;
         }
-        result = new(calls.ToArray(),rare.ToArray());
+        stations = rare.ToArray();
         error = "";
         return true;
     }
@@ -78,58 +75,92 @@ record WatchEntries(string[] Watch, RareStation[] Rare)
 
 sealed class WatchEditor : Window
 {
-    internal WatchEditor(WatchEntries entries)
+    static TextBox Editor(string name,string text)
     {
-        Title="DX Advisor · Watchlist";
-        WindowStartupLocation=WindowStartupLocation.CenterOwner;
-        Width=540;
-        Height=480;
-        MinHeight=375;
-        MinWidth=460;
         var editor = new TextBox
         {
-            Name="CallsEditor", Text=entries.Format(), AcceptsReturn=true, Padding=new Thickness(12,10,26,10),
+            Name=name, Text=text, AcceptsReturn=true, Padding=new Thickness(12,10,26,10),
             VerticalContentAlignment=VerticalAlignment.Top, TextWrapping=TextWrapping.Wrap, LineHeight=23
         };
         ScrollViewer.SetVerticalScrollBarVisibility(editor,Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
-        var issue = new TextBlock { Foreground=Brush.Parse("#9E3216"), TextWrapping=TextWrapping.Wrap };
+        return editor;
+    }
+
+    static TabItem ListTab(string title,string help,TextBox editor,Control? footer=null)
+    {
+        var panel = new Grid { RowDefinitions=new("Auto,*,Auto"),Margin=new Thickness(0,10,0,0) };
+        panel.Children.Add(new TextBlock { Text=help, TextWrapping=TextWrapping.Wrap, LineHeight=20,
+            Margin=new Thickness(0,0,0,10) });
+        Grid.SetRow(editor,1);
+        panel.Children.Add(editor);
+        if (footer != null)
+        {
+            Grid.SetRow(footer,2);
+            panel.Children.Add(footer);
+        }
+        return new TabItem { Header=title, Content=panel };
+    }
+
+    internal WatchEditor(WatchEntries entries)
+    {
+        Title="DX Advisor · Watchlist and rare stations";
+        WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        Width=560;
+        Height=520;
+        MinHeight=415;
+        MinWidth=460;
+        var watch = Editor("CallsEditor",string.Join("\n",entries.Watch));
+        var rare = Editor("RareEditor",WatchEntries.FormatRare(entries.Rare));
+        var keepRareOnTop = new ToggleSwitch
+        {
+            Content="Keep RARE stations at the top", IsChecked=entries.KeepRareOnTop
+        };
         var examples = new Button { Content="Add rare examples" };
+        var rareTools = new WrapPanel { Margin=new Thickness(0,10,0,0), Children={ keepRareOnTop,examples } };
+        keepRareOnTop.Margin = new Thickness(0,0,14,0);
+        var tabs = new TabControl();
+        tabs.Items.Add(ListTab("Watchlist",
+            "Enter up to 30 calls or prefixes, one per line or separated by commas. For example, K1ABC or JA1*.",watch));
+        tabs.Items.Add(ListTab("Rare stations",
+            "Enter up to 100 calls or prefixes, one per line. Labels are optional. For example, HV0A or 3Y0* | Bouvet Island.",rare,rareTools));
+        var issue = new TextBlock { Foreground=Brush.Parse("#9E3216"), TextWrapping=TextWrapping.Wrap };
         var cancel = new Button { Content="Cancel" };
-        var apply = new Button { Name="SaveCalls",Content="Save watchlist", Background=Brush.Parse("#005D53"),Foreground=Brushes.White };
+        var apply = new Button { Name="SaveCalls",Content="Save both lists",Background=Brush.Parse("#005D53"),Foreground=Brushes.White };
+
+        WatchEntries? ReadLists()
+        {
+            if (!WatchEntries.ParseWatch(watch.Text,out var calls,out var error))
+                tabs.SelectedIndex = 0;
+            else if (!WatchEntries.ParseRare(rare.Text,out var stations,out error))
+                tabs.SelectedIndex = 1;
+            else
+                return new WatchEntries(calls,stations,keepRareOnTop.IsChecked == true);
+            issue.Text = error;
+            return null;
+        }
+
         examples.Click += (_,_) =>
         {
-            if (!WatchEntries.Parse(editor.Text,out var current,out var error)) { issue.Text=error; return; }
+            if (ReadLists() is not {} current) return;
             var extra = WatchEntries.Examples.Where(r => !current.Watch.Contains(r.Call) &&
                 !current.Rare.Any(x => x.Call==r.Call)).ToArray();
             if (current.Rare.Length+extra.Length > 100) { issue.Text="The rare list holds up to 100 entries."; return; }
-            editor.Text = (current with { Rare=[..current.Rare,..extra] }).Format();
+            rare.Text = WatchEntries.FormatRare(current.Rare.Concat(extra));
             issue.Text = "";
         };
         DialogActions.Bind(this,apply,cancel,() =>
         {
-            if (!WatchEntries.Parse(editor.Text,out var value,out var error)) { issue.Text=error; return; }
-            Close(value);
+            if (ReadLists() is {} value) Close(value);
         });
-        var body = new Grid { Margin=new Thickness(22), RowDefinitions=new("Auto,Auto,*,Auto,Auto") };
-        var heading = new TextBlock { Text="Watch calls & prefixes",FontSize=21,FontWeight=FontWeight.Bold };
-        var help = new TextBlock
-        {
-            Text="Enter calls like 4U1UN or prefixes like 3Y0*, one per line or comma-separated. Use CALL | label to mark a rare entry. Remove a line to stop watching it.",
-            TextWrapping=TextWrapping.Wrap,LineHeight=20,Margin=new Thickness(0,8,0,14)
-        };
-        var buttons = new Grid { ColumnDefinitions=new("Auto,*,Auto,Auto"),Margin=new Thickness(0,14,0,0) };
-        Grid.SetColumn(cancel,2);
-        cancel.Margin=new Thickness(0,0,10,0);
-        Grid.SetColumn(apply,3);
-        buttons.Children.Add(examples);
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(apply);
-        foreach (var item in new Control[] { heading,help,editor,issue,buttons })
-        {
-            Grid.SetRow(item,body.Children.Count);
-            body.Children.Add(item);
-        }
+        var body = new Grid { Margin=new Thickness(22), RowDefinitions=new("*,Auto,Auto") };
+        var buttons = new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,
+            Spacing=10,Margin=new Thickness(0,14,0,0),Children={ cancel,apply } };
+        Grid.SetRow(issue,1);
+        Grid.SetRow(buttons,2);
+        body.Children.Add(tabs);
+        body.Children.Add(issue);
+        body.Children.Add(buttons);
         Content=body;
-        Opened += (_,_) => editor.Focus();
+        Opened += (_,_) => watch.Focus();
     }
 }

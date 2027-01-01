@@ -1,0 +1,31 @@
+<Styles xmlns="https://github.com/avaloniaui">
+  <Style Selector="ToggleSwitch">
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="MinHeight" Value="32"/>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Background="Transparent">
+          <Grid Width="32" Height="18" VerticalAlignment="Center">
+            <Border Name="Track" Background="#818B94" CornerRadius="9"/>
+            <Canvas Name="PART_SwitchKnob" Width="14" HorizontalAlignment="Left">
+              <Grid Name="PART_MovingKnobs" Width="18" Height="18">
+                <Ellipse Width="14" Height="14" Fill="White"/>
+              </Grid>
+            </Canvas>
+          </Grid>
+          <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" VerticalAlignment="Center"
+                            Content="{TemplateBinding Content}" TextWrapping="Wrap"/>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ToggleSwitch:checked /template/ Border#Track">
+    <Setter Property="Background" Value="#138651"/>
+  </Style>
+  <Style Selector="ToggleSwitch:disabled /template/ Border#Track">
+    <Setter Property="Background" Value="#818B94"/>
+  </Style>
+  <Style Selector="ToggleSwitch:disabled">
+    <Setter Property="Opacity" Value="0.55"/>
+  </Style>
+</Styles>

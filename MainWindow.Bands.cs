@@ -21,7 +21,7 @@ public partial class MainWindow
             _ => ("Any", "Anywhere")
         };
         ReceiverScopeLabel.Text = $" [{label}]";
-        ToolTip.SetTip(BandHeading,$"Who heard the station? {scope}\nChange under Options → Notifications.\nBand scores use regional and personal reports, not all worldwide spots.");
+        ToolTip.SetTip(BandHeading,$"Who heard the station? {scope}\nChange under Options → Filters.\nBand scores use regional and personal reports.");
         bandRanks = data.Ranking.ToArray();
         var area = health.Where(f => f.Name is "PSK grid" or "PSK live" or "WSPR").ToArray();
         emptyBandLabel = area.Length == 0 ? "REGIONAL FEEDS OFF" : area.All(f => f.Warning) ?

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Themes.Fluent;
 using System.Globalization;
 
@@ -34,6 +35,8 @@ sealed class App : Application
     {
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
         Styles.Add(new FluentTheme());
+        var switches = new Uri("avares://DXAdvisor/Switches.axaml");
+        Styles.Add(new StyleInclude(switches) { Source=switches });
     }
 
     public override void OnFrameworkInitializationCompleted()

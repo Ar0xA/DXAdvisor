@@ -7,8 +7,22 @@ static class SettingsStore
 {
     public static Settings? Parse(string text,Selection defaults)
     {
-        var config = JsonSerializer.Deserialize<Settings>(text);
+        using var document = JsonDocument.Parse(text);
+        var config = document.RootElement.Deserialize<Settings>();
         if (config?.Station is not { Demo:false } station || config.Options?.Valid()!=true) return null;
+        if (document.RootElement.TryGetProperty("Options",out var options) && !options.TryGetProperty("SpotAlerts",out _))
+        {
+            // Earlier versions had popup-only category switches and two shared exclusions.
+            bool distance = !options.TryGetProperty("DoNotSpotDx",out var dx) || dx.ValueKind != JsonValueKind.True;
+            bool wspr = !options.TryGetProperty("DoNotSpotWspr",out var beacon) || beacon.ValueKind != JsonValueKind.True;
+            var rules = config.Options.Popups;
+            config = config with { Options=config.Options with
+            {
+                SpotAlerts=new(Dx:distance,TwoMeters:distance,SeventyCm:distance,Wspr:wspr,PossibleEvents:rules.PossibleEvents),
+                Popups=rules with { Dx=distance && rules.Dx, TwoMeters=distance && rules.TwoMeters,
+                    SeventyCm=distance && rules.SeventyCm, Wspr=wspr }
+            }};
+        }
         // Never supply a sample locator or callsign to a real station. Missing selections
         // are repaired before opening the editor, not passed through to monitoring.
         var bands = station.Bands?.Where(b => b!=null && Radio.Bands.ContainsKey(b)).Distinct().ToArray();

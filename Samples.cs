@@ -299,7 +299,7 @@ static class Checks
         Check(localTargets.SequenceEqual(["4U1UN","DL1ABC/P"]) && topics.Contains("pskr/filter/v2/+/+/DL1ABC.P/#") &&
             expanded.Except(topics).Single()=="pskr/filter/v2/+/+/VP8TEST/#" && !topics.Except(expanded).Any() &&
             new Preferences().Targets(exact,active).Contains("VP8TEST"),"MQTT exact targets, deduplication and regional versus worldwide expeditions");
-        var detect = prefs with { Popups=gridRules with { PossibleEvents=true } };
+        var detect = prefs with { SpotAlerts=new(PossibleEvents:true), Popups=gridRules with { PossibleEvents=true } };
         var possible = Radio.Analyze(scope,[new("Spots",day,[SpotOf("PA100RADIO","JO22AA"),SpotOf("GB80VE","FN42")])],day,detect).Alerts.Single();
         Check(possible.PossibleEvent && possible.Tag=="EVENT?" && possible.AlertCall=="PA100RADIO" &&
             detect.Popups.Reason(possible)=="Possible special event" && !TestScan(SpotOf("PA100RADIO","JO22AA")).Alerts.Any() &&
@@ -344,11 +344,20 @@ static class Checks
         var presets = restored with { Station=restored.Station with { Watch=[] } };
         var firstRun = presets.WithExamples();
         var list = DXAdvisor.WatchEntries.From(firstRun);
-        Check(new[]{"HV0A","4U1UN","8J1RL","DP0GVN"}.All(target => list.Rare.Any(r => r.Call==target)) && DXAdvisor.WatchEntries.Parse("4U1UN, g4abc\r\n3Y0*\n"+list.Format(),out var editor,out _) &&
-            editor.Watch.SequenceEqual(["4U1UN","G4ABC","3Y0*"]) && editor.Rare.SequenceEqual(list.Rare) &&
-            !DXAdvisor.WatchEntries.Parse("invalid!",out _,out _) &&
+        var pinnedSettings = (list with { KeepRareOnTop=true }).Apply(firstRun);
+        var reopened = DXAdvisor.WatchEntries.From(System.Text.Json.JsonSerializer.Deserialize<DXAdvisor.Settings>(
+            System.Text.Json.JsonSerializer.Serialize(pinnedSettings))!);
+        Check(!list.KeepRareOnTop && reopened.KeepRareOnTop &&
+            !(reopened with { KeepRareOnTop=false }).Apply(pinnedSettings).Options.KeepRareOnTop,
+            "rare station pinning defaults off and can be saved and disabled in the watchlist");
+        Check(new[]{"HV0A","4U1UN","8J1RL","DP0GVN"}.All(target => list.Rare.Any(r => r.Call==target)) &&
+            DXAdvisor.WatchEntries.ParseWatch("4U1UN, g4abc\r\n3Y0*",out var calls,out _) &&
+            calls.SequenceEqual(["4U1UN","G4ABC","3Y0*"]) &&
+            DXAdvisor.WatchEntries.ParseRare(DXAdvisor.WatchEntries.FormatRare(list.Rare),out var rareEntries,out _) &&
+            rareEntries.SequenceEqual(list.Rare) && !DXAdvisor.WatchEntries.ParseWatch("invalid!",out _,out _) &&
+            !DXAdvisor.WatchEntries.ParseRare("HV0A\nhv0a | Duplicate",out _,out _) &&
             new DXAdvisor.WatchEntries([],[]).Apply(firstRun).WithExamples().Options.Rare.Length == 0,
-            "editable watchlist, rare examples and persistent removal");
+            "separate watchlist and rare station editors, rare examples and persistent removal");
         StabilityChecks.Run(Check);
         CheckDns(now,Check);
         CheckRecovery(s,now,Check);

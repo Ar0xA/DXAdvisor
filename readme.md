@@ -1,4 +1,4 @@
-# DX Advisor 0.3b
+# DX Advisor 0.4b
 
 DX Advisor is a small C# and Avalonia desktop app for amateur radio operators. Enter your Maidenhead locator and it ranks your chosen bands by recent activity around you. You can compare bands while your radio listens on just one.
 
@@ -15,9 +15,9 @@ DX Advisor checks GitHub for newer releases (including betas) at startup and onc
 
 ## Reading the dashboard
 
-**Band activity** shows one row per selected band. The heading shows the notification receiver scope `[Own]`, `[Nearby]` or `[Any]`. Hover over it for the grid or radius. This reflects **Options → Notifications → Who heard the station?**; even with **Any**, scores use regional and personal activity, not worldwide totals. **Rank by** changes the order and the banner immediately: choose **Overall** (default), a mode for its unique call count, **WSPR** (when selected) for beacon activity or **DX distance** for the farthest known path. Sorting does not change monitoring or alerts. The overall score is not a probability of making a contact.
+**Band activity** shows one row per selected band. The heading shows the notification receiver scope `[Own]`, `[Nearby]` or `[Any]`. Hover over it for the grid or radius. This reflects **Options → Filters → Who heard the station?**; even with **Any**, scores use regional and personal activity, not worldwide totals. **Rank by** changes the order and the banner immediately: choose **Overall** (default), a mode for its unique call count, **WSPR** (when selected) for beacon activity or **DX distance** for the farthest known path. Sorting does not change monitoring or alerts. The overall score is not a probability of making a contact.
 
-Each mode column counts distinct calls from regional and personal reports. Hover over a cell for sources, frequency and the latest station pair. Colours compare only within that mode: green requires at least five calls and 70% of the busiest band’s count, yellow requires two and 35%, orange means limited activity, and a dash means no evidence. Unchecking WSPR in **Station & Bands** hides it from the mode columns, banner and **Rank by** menu. Beacon data still contributes to the overall score and its tooltip.
+Each mode column counts distinct calls from regional and personal reports. Hover over a cell for sources, frequency and the latest station pair. Colours compare only within that mode: green requires at least five calls and 70% of the busiest band’s count, yellow requires two and 35%, orange means limited activity, and a dash means no evidence. Turning off WSPR in **Station & Bands** hides it from the mode columns, banner and **Rank by** menu. Beacon data still contributes to the overall score and its tooltip.
 
 ### Overall score
 
@@ -34,36 +34,38 @@ Hover over a score or the banner for the six components. One call can appear in 
 
 Reach and spread are discounted for older observations and samples below five located calls. The banner’s reach is the 90th percentile, not the single farthest report. **DX distance** still sorts by the farthest known path. Kp of 5 or more reduces the final HF score by 10%.
 
-**Spot alerts** shows the reporting receiver and grid when available. Distance alerts compare the reported path with your band limit. A distant 2m or 70cm spot describes a recent path. One report cannot predict the next opening.
+**Spot alerts** shows the latest eligible report per call, band and mode, with its age, UTC time, receiver and grid when available. Scroll through the full list to see older reports. Distance alerts compare the reported path with your band limit. A distant 2m or 70cm spot describes a recent path. One report cannot predict the next opening.
 
 The main window remembers its size, position and maximized state between sessions. If the previous monitor is disconnected, the window moves onto an available display.
 
-Drag a dotted handle to swap cards. Drag a divider to resize. Use **Options → Cards → Reset all cards** to restore the initial layout.
+Drag a dotted handle to swap cards. Drag a divider to resize. Use **Options → Appearance → Reset all cards** to restore the initial layout.
 
 ## Watch a station
 
-Open **Watchlist** on the dashboard or **Options → Watchlist → Edit watchlist** to enter calls or prefixes. Changes in Options take effect when you save options. **Station & Bands** keeps your watchlist unchanged. For example, each of these lines is a separate entry.
+Open **Watchlist** on the dashboard or **Options → Notifications → Edit watchlist and rare stations**. Choose **Save both lists** when you finish. If you opened the editor from Options, save Options too.
 
-```text
-K1ABC
-3Y0*
-4U1UN | United Nations HQ
-DP0GVN | Antarctica
-```
+- **Watchlist** accepts up to 30 calls or prefixes such as `K1ABC` and `JA1*`, separated by commas or new lines.
+- **Rare stations** accepts up to 100 entries, one per line. Both `HV0A` and `4U1UN | United Nations HQ` count as rare. The label is optional. Enable **Keep RARE stations at the top** here to pin rare spots.
 
-A label after `|` marks a Rare station. Exact calls get live worldwide monitoring through PSK Reporter. Prefixes match reports received by the app. **DXpedition alerts** watches calls from the current calendar and requires a recent matching report. By default, DXpedition spots in **Spot alerts** follow **Options → Notifications → Who heard the station?** Enable **Options → DXpeditions → Always show DXpedition spots** to show reports from all receivers without changing pop-up notifications.
+Under **Options → Notifications**, set **Spot alerts** and **Pop-ups** separately for each list. A station can still trigger another enabled rule, such as DX distance.
+
+Exact calls get live worldwide monitoring through PSK Reporter. Prefixes match reports received by the app. Use **Options → Notifications → Notify me about → DXpeditions** to choose spot alerts and pop-ups for recent reports matching the current calendar. By default, DXpedition spots in **Spot alerts** follow **Options → Filters → Who heard the station?** Enable **Options → DXpeditions → Include worldwide DXpedition spots** to show reports from all receivers without changing pop-up notifications.
 
 Enable **Options → Notifications → Possible special events** to spot anniversary-style calls such as `PA100RADIO`, `DL75DARC` and `GB80VE` in incoming reports. These are marked **EVENT?**, not confirmed events. The heuristic is off by default, respects receiver and continent filters and does not add PSK requests. US 1×1 detection remains separate.
 
-**Parks on the Air (POTA)** spots show the park reference and follow **Options → Notifications → Who heard the station?** The park grid is not the receiver grid. For **My own grid** or **Nearby**, DX Advisor needs a matching reception report (activator, band and mode) or your own decode. Enable **Always spot alert POTA** under **Notifications** to include worldwide listings on the dashboard only. The separate **POTA spots** checkbox controls desktop notifications.
+**Parks on the Air (POTA)** spots show the park reference and follow **Options → Filters → Who heard the station?** The park grid is not the receiver grid. For **My own grid** or **Nearby**, DX Advisor needs a matching reception report (activator, band and mode) or your own decode. Use **Options → Filters → Include worldwide POTA spots** to include worldwide listings on the dashboard. The **POTA** row under **Notifications** controls each channel separately.
 
 Local WSJT-X `CQ POTA` messages appear even when the park is unknown. A current schedule can identify the park for a matching report, marked **scheduled**; the schedule alone never triggers an alert. Park listings expire at the earlier of the POTA expiration and the normal 30-minute limit. Self-reported QRT listings are ignored.
 
 **DX Cluster** reads G7VRD spots, including CW and SSB and park references in comments. If no mode is given, DX Advisor checks the comment and then the same activator’s POTA frequency (within 1 kHz). Unresolved modes are excluded. For missing receiver grids, only a single unambiguous grid from recent PSK Reporter observations of the same receiver is used. Unknown receivers do not qualify for local alerts. Both sources can be disabled under **Options → Sources**.
 
-Under **Options → Notifications → Hide stations from**, check any continents to hide them from both Spot alerts and desktop notifications. **Show all** clears these filters. They take precedence over worldwide POTA and DXpedition display and leave band scores and personal reception lists unchanged. The app estimates the station’s continent offline from its reported grid using a one-degree land mask derived from [Natural Earth](https://www.naturalearthdata.com/) (public domain), falling back to amateur radio callsign prefixes. Estimates can be imperfect near borders and for portable or unusual callsigns. Unidentified stations remain visible.
+Under **Options → Filters → Hide stations from**, select continents to hide them from both Spot alerts and desktop notifications. **Show all** clears these filters. They take precedence over worldwide POTA and DXpedition display and leave band scores and personal reception lists unchanged. The app estimates the station’s continent offline from its reported grid using a one-degree land mask derived from [Natural Earth](https://www.naturalearthdata.com/) (public domain), falling back to amateur radio callsign prefixes. Estimates can be imperfect near borders and for portable or unusual callsigns. Unidentified stations remain visible.
 
-Under **Options → Notifications**, choose which spots qualify, set quiet hours, and control repeat intervals. Spot pop-ups are passive: they do not request focus or intercept clicks. If passive desktop windows are unavailable, alerts appear inside DX Advisor instead. **My own grid** uses the receiver’s four-character square. **Nearby** uses a radius around your locator. Both accept your own decodes. **Options → Distances** sets thresholds per band in kilometres. Use `0` to disable a band’s distance trigger.
+Under **Options → Notifications**, choose which matches appear in Spot alerts and which trigger pop-ups. Turning off **Desktop pop-ups** preserves your choices. **Include WSPR reports** allows WSPR reports that match an enabled rule when WSPR is selected in **Station & Bands**.
+
+Use **Options → Pop-ups** to set the position, duration (3–60 seconds), maximum age, repeat interval and quiet hours. **Test pop-up** previews the selected position and duration before saving. The default is 10 seconds at the bottom right. Pop-ups allow clicks through to your active window. If passive desktop windows are unavailable, alerts appear inside DX Advisor.
+
+Under **Options → Filters**, **My own grid** uses the receiver’s four-character square. **Nearby** uses a radius around your locator. Both accept your own decodes. **Options → Distances** sets thresholds per band in kilometres or miles. Use `0` to disable a band’s distance trigger.
 
 ## Reliability and recovery
 
@@ -89,7 +91,7 @@ Open **Sources & scoring** or **Check sources** to see last checks, successful r
 
 PSK Reporter history uses **at most one request every five minutes**. With healthy live reception, history alternates between the grid and your station (about ten minutes per lookup, or five for the grid alone). If live monitoring is disabled, disconnected or quiet for three minutes, a third turn rotates through eligible exact targets, one per turn. With both grid and station enabled, four targets therefore take about an hour to cycle through. This is limited fallback coverage, not a complete replay. Service throttling can extend these intervals. The shared timer survives restarts.
 
-Live monitoring uses a single MQTT connection. Changes to the watchlist, receiver scope or active DXpeditions update the topic filters without clearing live reports. Active DXpeditions get worldwide subscriptions only for **Anywhere** or **Always show DXpedition spots**, unless separately watched. Prefixes and POTA matching use incoming reports rather than additional callsign subscriptions.
+Live monitoring uses a single MQTT connection. Changes to the watchlist, receiver scope or active DXpeditions update the topic filters without clearing live reports. Active DXpeditions get worldwide subscriptions only for **Anywhere** or **Include worldwide DXpedition spots**, unless separately watched. Prefixes and POTA matching use incoming reports rather than additional callsign subscriptions.
 
 | Service | Normal interval | Why |
 | --- | --- | --- |

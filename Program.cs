@@ -141,7 +141,9 @@ static class Radio
         var tx = Distance(s.Grid,p.TxGrid);
         var rx = Distance(s.Grid,p.RxGrid);
         var rules = interests.Options.Popups;
-        var nearReceiver = rx <= 180 || (rules.Scope == ReceiverScope.Nearby && rx <= rules.RadiusKm) ||
+        var nearReceiver = rx <= 180;
+        // The notification radius can admit extra paths without expanding the scoring region.
+        var alertReceiver = nearReceiver || (rules.Scope == ReceiverScope.Nearby && rx <= rules.RadiusKm) ||
             (rules.Scope == ReceiverScope.MyGrid && p.RxGrid.StartsWith(s.Grid[..4],StringComparison.Ordinal) && rx != null);
         bool outward = sent || (!heard && tx <= 180 && !nearReceiver);
         var station = outward ? p.Rx : p.Tx;
@@ -153,14 +155,15 @@ static class Radio
         var destination = sent ? null : interests.Destination(p.Tx);
         var park = sent ? null : interests.Park(p,band);
         var special = !sent && Interests.Special(p.Tx);
-        var possible = rules.PossibleEvents && !sent && !watch && rare == null && destination == null && park == null &&
+        var possible = (rules.PossibleEvents || interests.Options.SpotAlerts.PossibleEvents) && !sent &&
             Interests.PossibleEvent(p.Tx);
-        if (direction == "Global" && !watch && rare == null && destination == null && park == null && !special && !possible) return null;
+        if (direction == "Global" && !alertReceiver && !watch && rare == null && destination == null && park == null && !special && !possible) return null;
         bool selected = s.Modes.Contains(p.Mode);
         if (!selected && p.Mode != "WSPR") return null;
         var minimum = interests.Options.Minimum(band,s.Dx);
         var pathKm = sent || heard ? km : Distance(p.TxGrid,p.RxGrid);
-        bool distant = selected && direction != "Global" && minimum > 0 && pathKm >= minimum;
+        bool distant = selected && (direction != "Global" || alertReceiver) &&
+            minimum > 0 && pathKm >= minimum;
         bool vhf = band is "2m" or "70cm";
         return new(p,band,station,direction,km,selected && watch,
             distant && !vhf && !outward, distant && vhf,
@@ -226,24 +229,34 @@ static class Radio
         var visible = paths.Where(p => s.Modes.Contains(p.Spot.Mode)).ToList();
         var rules = interests.Options.Popups;
         var candidates = visible.Where(p => p.Target || p.Dx || p.VhfDistance).ToArray();
-        // An older report preferred by the dashboard must not displace a fresh notification.
+        // A direct, located report is stronger evidence than the park grid for the same transmission.
+        // Suppress that listing before filtering so it cannot bypass a hidden transmitter location.
+        if (interests.Options.HiddenContinents != Continent.None && candidates.Any(p => p.Spot.Source == "POTA"))
+        {
+            var located = candidates.Where(p => p.Spot.Source != "POTA" && p.Park != null && Position(p.Spot.TxGrid) != null)
+                .Select(p => (p.Spot.Tx,p.Band,p.Spot.Mode,p.Spot.Time)).ToHashSet();
+            candidates = candidates.Where(p => p.Spot.Source != "POTA" ||
+                !located.Contains((p.Spot.Tx,p.Band,p.Spot.Mode,p.Spot.Time))).ToArray();
+        }
         var notifications = candidates.Where(p => p.Spot.Time >= now.AddMinutes(-rules.MaxAgeMinutes) &&
-                rules.AllowsReceiver(p,s.Grid) && rules.Reason(p) != null &&
-                !Continents.Hidden(p,interests.Options.HiddenContinents))
+                rules.AllowsReceiver(p,s.Grid))
+            .Select(rules.Filter).OfType<PathReport>()
+            .Where(p => !Continents.Hidden(p,interests.Options.HiddenContinents))
             .DistinctBy(p => (p.AlertCall,p.Band,p.Spot.Mode))
             .OrderByDescending(p => p.Rare).ThenByDescending(p => p.Watch).ThenByDescending(p => p.Expedition).ToArray();
-        var alerts = candidates
+        var alerts = candidates.Select(interests.Options.SpotAlerts.Filter).OfType<PathReport>()
             .Where(p => p.Watch || p.Rare || p.SpecialEvent || p.Dx || p.VhfDistance ||
                 rules.AllowsReceiver(p,s.Grid) ||
                 (p.Expedition && interests.Options.AlwaysShowExpeditionSpots) ||
                 (p.Park != null && interests.Options.AlwaysShowPotaSpots))
-            .OrderByDescending(p => rules.AllowsReceiver(p,s.Grid))
-            .ThenByDescending(p => rules.Reason(p) != null)
-            .ThenByDescending(p => p.Spot.Source != "POTA")
-            .ThenByDescending(p => p.Dx || p.VhfDistance)
-            .DistinctBy(p => (p.AlertCall,p.Band,p.Spot.Mode))
             .Where(p => !Continents.Hidden(p,interests.Options.HiddenContinents))
-            .OrderByDescending(p => p.Rare)
+            .OrderByDescending(p => p.Spot.Time)
+            .ThenByDescending(p => p.Spot.Source != "POTA")
+            .ThenByDescending(p => rules.AllowsReceiver(p,s.Grid))
+            .DistinctBy(p => (p.AlertCall,p.Band,p.Spot.Mode))
+            .OrderByDescending(p => interests.Options.KeepRareOnTop && p.Rare)
+            .ThenByDescending(p => p.Spot.Time)
+            .ThenByDescending(p => p.Rare)
             .ThenByDescending(p => p.Watch).ThenByDescending(p => p.Expedition).ThenByDescending(p => p.SpecialEvent)
             .ThenByDescending(p => p.VhfDistance).ToArray();
         return new Scan(ranking, alerts, visible.Where(p => p.Direction == "I heard").DistinctBy(p => (p.Station,p.Band,p.Spot.Mode)),

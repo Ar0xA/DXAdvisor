@@ -33,11 +33,47 @@ static class StabilityChecks
             "cancelling a session stops the HTTP request and prevents queued station lookups");
     }
 
+    static void CheckWatchAlerts(Selection station,Spot spot,Action<bool,string> check)
+    {
+        if (!DXAdvisor.WatchEntries.ParseWatch("K1ABC, JA1*",out var calls,out var error) ||
+            !DXAdvisor.WatchEntries.ParseRare("HV0A\n3Y0* | Bouvet Island",out var rare,out error))
+            throw new Exception(error);
+        var saved = new DXAdvisor.WatchEntries(calls,rare,true).Apply(new(station,"",true));
+        var restored = DXAdvisor.SettingsStore.Parse(System.Text.Json.JsonSerializer.Serialize(saved),station)!;
+        var now = spot.Time;
+        var reports = new Feed("test",now,new[]{"K1ABC","JA1XYZ","HV0A","3Y0ABC"}
+            .Select(call => spot with { Tx=call, TxGrid="JO22" }).ToList());
+        foreach (bool watch in new[]{false,true})
+        foreach (bool rareStations in new[]{false,true})
+        {
+            var options = restored.Options with
+            {
+                SpotAlerts=new(Watch:watch,Rare:rareStations),
+                Popups=new(Watch:!watch,Rare:!rareStations)
+            };
+            var scan = Radio.Analyze(restored.Station,[reports],now,options);
+            var queue = new NotificationQueue();
+            queue.Update(scan,options.Popups,station.Grid);
+            var shown = new List<string>();
+            while (queue.Next(now,options.Popups) is {} next)
+            {
+                shown.Add(options.Popups.Reason(next)!);
+                queue.Presented(now);
+            }
+            check(scan.Alerts.Count(p => p.Tag=="WATCH")== (watch ? 2 : 0) &&
+                scan.Alerts.Count(p => p.Tag=="RARE")== (rareStations ? 2 : 0) &&
+                shown.Count(reason => reason=="Watchlist")== (watch ? 0 : 2) &&
+                shown.Contains("Rare station")==!rareStations && shown.Contains("Rare · Bouvet Island")==!rareStations,
+                $"saved calls and prefixes reach independent dashboard and popup lists (watch {watch}, rare {rareStations})");
+        }
+    }
+
     public static void Run(Action<bool,string> check)
     {
         var now = DateTimeOffset.Parse("2026-12-31T14:30:00Z");
         var station = new Selection("JO32AA","PD3AN",["40m","20m"],["FT4","FT8","JS8","PSK31"],[],4000,false);
         var spot = new Spot(now,7.0475,"FT4","K1ABC","PA1RX","FN42","JO32AA");
+        CheckWatchAlerts(station,spot,check);
         Scan Analyze(params Spot[] spots) => Radio.Analyze(station,[new("test",now,[..spots])],now);
         var txOnly = spot with { RxGrid="",Snr=-9 };
         var rxOnly = spot with { TxGrid="",Source="RBN" };
@@ -45,8 +81,70 @@ static class StabilityChecks
             check(scan.Ranking.First().Calls("FT4")==1 && scan.Alerts.Single().Spot is { Snr:-9,TxGrid:"FN42",RxGrid:"JO32AA" },
                 "complementary duplicate reports retain both grids and SNR regardless of order");
         var watched = station with { Watch=[spot.Tx] };
+        var allBands = watched with { Bands=["40m","2m","70cm"] };
+        var distantSpots = new Feed("test",now,[spot,spot with { Tx="K2ABC" },
+            spot with { Tx="K3ABC", MHz=144.174 },spot with { Tx="K4ABC", MHz=432.174 }]);
+        var distancesOn = Radio.Analyze(allBands,[distantSpots],now);
+        var muted = new Preferences { SpotAlerts=new(Dx:false,TwoMeters:false,SeventyCm:false),
+            Popups=new(Dx:false,TwoMeters:false,SeventyCm:false) };
+        var distancesOff = Radio.Analyze(allBands,[distantSpots],now,muted);
+        check(distancesOn.Alerts.Count()==4 && distancesOn.Notifications.Length==4 &&
+            distancesOff.Alerts.Single() is { Watch:true, Dx:false } &&
+            distancesOff.Notifications.Single() is { Watch:true, Dx:false } &&
+            distancesOn.Ranking.Select(b => b.Score).SequenceEqual(distancesOff.Ranking.Select(b => b.Score)),
+            "disabling all distance triggers preserves watch matches and scores");
+        var popupOnly = Radio.Analyze(allBands,[distantSpots],now,muted with { Popups=new() });
+        var spotOnly = Radio.Analyze(allBands,[distantSpots],now,muted with { SpotAlerts=new() });
+        check(popupOnly.Alerts.Count()==1 && popupOnly.Notifications.Length==4 &&
+            spotOnly.Alerts.Count()==4 && spotOnly.Notifications.Length==1,"independent distance alert columns");
+        var withWspr = watched with { Modes=["FT4","WSPR"] };
+        var beacon = spot with { Mode="WSPR", MHz=7.0386, Rx=station.Call };
+        var bothModes = new Feed("test",now,[spot,beacon]);
+        var enabled = Radio.Analyze(withWspr,[bothModes],now);
+        var legacy = DXAdvisor.SettingsStore.Parse("""
+            {"Station":{"Grid":"JO32","Demo":false},"Options":{"DoNotSpotWspr":true,"Popups":{"Pota":false,"PossibleEvents":true}}}
+            """,station)!.Options;
+        check(legacy.SpotAlerts.Pota && !legacy.Popups.Pota && legacy.SpotAlerts.PossibleEvents,
+            "legacy popup choices migrate separately from dashboard alerts");
+        var filtered = Radio.Analyze(withWspr,[bothModes],now,legacy);
+        check(enabled.Alerts.Count()==2 && enabled.Notifications.Length==2 &&
+            filtered.Alerts.Single().Spot==spot && filtered.Notifications.Single().Spot==spot &&
+            filtered.Heard.Single().Spot==beacon && filtered.Ranking.Single(b => b.Band=="40m").Calls("WSPR")==1,
+            "legacy WSPR exclusion suppresses watched beacons only in alerts and pop-ups");
+        var wsprSpots = Radio.Analyze(withWspr,[bothModes],now,legacy with { SpotAlerts=new() });
+        check(wsprSpots.Alerts.Count()==2 && wsprSpots.Notifications.Single().Spot==spot,"independent WSPR filters");
         var old = spot with { Time=now.AddMinutes(-18),Rx="PA2RX" };
+        var rareSpots = Enumerable.Range(0,100).Select(i => old with { Tx=$"W1A{i}" });
+        var reports = new Feed("test",now,[..rareSpots,spot]);
+        var prefs = new Preferences { Rare=[new("W1A*","Rare prefix")] };
+        var mixed = Radio.Analyze(station,[reports],now,prefs);
+        check(mixed.Alerts.Count()==101 && mixed.Alerts.First().Spot==spot && mixed.Notifications.Single().Spot==spot,
+            "a fresh DX spot stays visible above a full panel of older rare spots");
+        var pinned = Radio.Analyze(station,[reports],now,prefs with { KeepRareOnTop=true });
+        check(pinned.Alerts.Take(100).All(p => p.Rare) && pinned.Alerts.Last().Spot==spot &&
+            pinned.Notifications.SequenceEqual(mixed.Notifications),
+            "pinning rare stations changes dashboard order independently of popups");
         var fresh = spot with { TxGrid="JO22" };
+        var repeated = new Feed("test",now,[old,fresh]);
+        var hidden = new Preferences { HiddenContinents=Continent.NorthAmerica };
+        var allowed = Radio.Analyze(watched,[repeated],now,hidden);
+        check(Radio.Analyze(watched,[repeated],now).Alerts.Single().Spot==fresh &&
+            allowed.Alerts.Single().Spot==fresh && allowed.Notifications.Single().Spot==fresh,
+            "a stale DX report or hidden continent cannot replace a fresh watch report");
+        var simultaneous = Radio.Analyze(watched,[new("test",now,[spot,fresh with { Rx="PA3RX" }])],now,hidden);
+        check(simultaneous.Alerts.Single().Spot.Rx=="PA3RX" && simultaneous.Notifications.Single().Spot.Rx=="PA3RX",
+            "a hidden report cannot displace a visible receiver at the same timestamp");
+        var outsideRegion = new Feed("test",now,[spot with { RxGrid="JO62",TxGrid="PM95" }]);
+        var wide = new Preferences { Popups=new(Scope:ReceiverScope.Nearby,RadiusKm:500) };
+        var expanded = Radio.Analyze(station,[outsideRegion],now,wide);
+        check(expanded.Alerts.Single().Dx && expanded.Notifications.Length==1 &&
+            expanded.Ranking.Select(r => r.Score).SequenceEqual(Radio.Analyze(station,[outsideRegion],now).Ranking.Select(r => r.Score)),
+            "expanding the receiver radius permits extra alerts without expanding band evidence");
+        var anniversary = fresh with { Tx="PA100RADIO" };
+        var events = new Preferences { SpotAlerts=new(Watch:false,PossibleEvents:true), Popups=new(PossibleEvents:true) };
+        var matches = Radio.Analyze(station with { Watch=[anniversary.Tx] },[new("test",now,[anniversary])],now,events);
+        check(matches.Alerts.Single().Tag=="EVENT?" && events.Popups.Reason(matches.Notifications.Single())=="Watchlist",
+            "possible events survive disabled watch alerts while a matching watch popup retains priority");
         var listing = spot with { Source="POTA",Park="US-1234",Rx="",RxGrid="",TxGrid="" };
         var parkScan = Radio.Analyze(station,[new("POTA",now,[listing]),new("test",now,[old])],now);
         check(parkScan.Notifications.Single().Spot==listing &&

@@ -34,7 +34,7 @@
       <Setter Property="Background" Value="#084A40"/>
       <Setter Property="Foreground" Value="White"/>
     </Style>
-    <Style Selector="CheckBox">
+    <Style Selector="ToggleSwitch">
       <Setter Property="MinWidth" Value="86"/>
     </Style>
   </Window.Styles>
@@ -71,11 +71,7 @@
             <TextBlock Name="ModeSummary" FontWeight="SemiBold" Foreground="#11695B" TextTrimming="CharacterEllipsis"/>
             <TextBlock Name="Reason" Foreground="#215D53" TextWrapping="Wrap"/>
           </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="18" VerticalAlignment="Center">
-            <CheckBox Name="ExpeditionAlerts" Content="DXpedition alerts" Foreground="#0D463E"
-                      ToolTip.Tip="Notify on DXpedition spots. Uses your pop-up and receiver filters."/>
-            <Button Name="EditWatch" Content="Watchlist…" VerticalAlignment="Center"/>
-          </StackPanel>
+          <Button Grid.Column="1" Name="EditWatch" Content="Watchlist…" VerticalAlignment="Center"/>
           <StackPanel Grid.Column="2" Spacing="5" VerticalAlignment="Center">
             <TextBlock Name="Weather" HorizontalAlignment="Right" FontWeight="SemiBold"/>
             <TextBlock Text="Last 30 min   /   UTC" Foreground="#215D53"/>
@@ -132,12 +128,22 @@
             <Grid RowDefinitions="Auto,*">
               <Grid ColumnDefinitions="*,Auto,Auto">
                 <TextBlock Name="AlertTitle" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <CheckBox Grid.Column="1" Name="Notify" Content="Pop-ups" MinWidth="0" Margin="0,0,8,0"/>
+                <ToggleSwitch Grid.Column="1" Name="Notify" Content="Pop-ups" MinWidth="0" Margin="0,0,8,0"/>
                 <Grid Grid.Column="2"><Border Name="AlertGrip" Background="Transparent" Padding="6,3" Cursor="SizeAll" ToolTip.Tip="Drag onto another card to swap positions">
                   <TextBlock Text="⠿" Foreground="#496171" FontSize="20" VerticalAlignment="Center"/>
                 </Border></Grid>
               </Grid>
-              <ScrollViewer Grid.Row="1"><StackPanel Name="Alerts" Margin="0,0,22,0"/></ScrollViewer>
+              <ListBox Grid.Row="1" Name="Alerts" Background="Transparent" BorderThickness="0" Padding="0"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutoScrollToSelectedItem="False">
+                <ListBox.Styles>
+                  <Style Selector="ListBoxItem">
+                    <Setter Property="Padding" Value="0,0,18,0"/>
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                  </Style>
+                </ListBox.Styles>
+              </ListBox>
+              <TextBlock Grid.Row="1" Name="NoAlerts" Margin="0,12" Foreground="#536877" TextWrapping="Wrap"
+                         Text="No recent matches. Adjust Spot alerts in Options → Notifications."/>
             </Grid>
           </Border>
         <Border Grid.Row="2" Grid.Column="2" Name="SignalPanel" Classes="card">
@@ -181,7 +187,7 @@
       </Grid>
     </Border>
     <Border Grid.RowSpan="3" Name="InlineToast" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-            IsHitTestVisible="False" IsVisible="False" MinWidth="300" MaxWidth="380" Margin="16" Background="White"
+            IsHitTestVisible="False" IsVisible="False" MinWidth="260" MaxWidth="380" Margin="16" Background="White"
             BorderBrush="#006158" BorderThickness="2" CornerRadius="8"/>
   </Grid>
 </Window>

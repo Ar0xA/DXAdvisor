@@ -13,8 +13,8 @@ public partial class StationWindow : Window
         Locator.Text = station.Grid;
         Callsign.Text = station.Call;
         LogPath.Text = settings.Path;
-        foreach (var band in Radio.Bands.Keys) BandOptions.Children.Add(new CheckBox { Content=band });
-        foreach (var mode in Radio.Modes) ModeOptions.Children.Add(new CheckBox { Content=mode });
+        foreach (var band in Radio.Bands.Keys) BandOptions.Children.Add(new ToggleSwitch { Content=band });
+        foreach (var mode in Radio.Modes) ModeOptions.Children.Add(new ToggleSwitch { Content=mode });
         SelectOptions(BandOptions,station.Bands);
         SelectOptions(ModeOptions,station.Modes);
         Demo.IsVisible = sample != true;
@@ -48,10 +48,10 @@ public partial class StationWindow : Window
 
     static void SelectOptions(WrapPanel list, string[] chosen)
     {
-        foreach (var item in list.Children.OfType<CheckBox>())
+        foreach (var item in list.Children.OfType<ToggleSwitch>())
             item.IsChecked = chosen.Contains((string)item.Content!);
     }
 
-    static string[] Selected(WrapPanel list) => list.Children.OfType<CheckBox>()
+    static string[] Selected(WrapPanel list) => list.Children.OfType<ToggleSwitch>()
         .Where(c => c.IsChecked == true).Select(c => (string)c.Content!).ToArray();
 }

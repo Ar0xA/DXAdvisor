@@ -5,13 +5,44 @@ record Sources(bool Live = true, bool Psk = true, bool Wspr = true, bool Noaa = 
     bool Rbn = true, bool Log = true, bool Calendar = true, bool Pota = true, bool Cluster = true, bool PublicDns = false);
 
 enum ReceiverScope { Anywhere, MyGrid, Nearby }
+enum PopupPosition { TopLeft, TopRight, BottomLeft, BottomRight, Center }
+
+record AlertRules(bool Watch = true, bool Rare = true, bool Expeditions = true, bool Events = true,
+    bool Dx = true, bool TwoMeters = true, bool SeventyCm = true, bool Pota = true,
+    bool PossibleEvents = false, bool Wspr = true)
+{
+    // A report can qualify for several reasons. Only display the enabled ones.
+    public PathReport? Filter(PathReport p)
+    {
+        if (!Wspr && p.Spot.Mode == "WSPR") return null;
+        bool vhf = p.Band == "2m" ? TwoMeters : SeventyCm;
+        // An event pattern is a fallback when a more specific target rule is disabled.
+        bool possible = PossibleEvents && p.PossibleEvent && !(Watch && p.Watch || Rare && p.Rare ||
+            Expeditions && p.Expedition || Pota && p.Park != null || Events && p.SpecialEvent);
+        if ((!p.Watch || Watch) && (!p.Rare || Rare) && (!p.Expedition || Expeditions) &&
+            (!p.SpecialEvent || Events) && p.PossibleEvent == possible && (p.Park == null || Pota) &&
+            (!p.Dx || Dx) && (!p.VhfDistance || vhf)) return p;
+
+        var match = p with
+        {
+            Watch=Watch && p.Watch, RareLabel=Rare ? p.RareLabel : null,
+            Destination=Expeditions ? p.Destination : null, Park=Pota ? p.Park : null,
+            SpecialEvent=Events && p.SpecialEvent, PossibleEvent=possible,
+            Dx=Dx && p.Dx, VhfDistance=vhf && p.VhfDistance
+        };
+        return match.Target || match.Dx || match.VhfDistance ? match : null;
+    }
+}
 
 record PopupRules(bool Watch = true, bool Rare = true, bool Expeditions = true, bool Events = true,
     bool Dx = true, bool TwoMeters = true, bool SeventyCm = true, int RepeatMinutes = 30,
     int MaxAgeMinutes = 10, int DurationSeconds = 10, TimeSpan? QuietFrom = null, TimeSpan? QuietUntil = null,
-    ReceiverScope Scope = ReceiverScope.Anywhere, int RadiusKm = 180, bool Pota = true, bool PossibleEvents = false)
+    ReceiverScope Scope = ReceiverScope.Anywhere, int RadiusKm = 180, bool Pota = true, bool PossibleEvents = false,
+    bool Wspr = true) : AlertRules(Watch,Rare,Expeditions,Events,Dx,TwoMeters,SeventyCm,Pota,PossibleEvents,Wspr)
 {
-    public bool Valid() => Enum.IsDefined(Scope) && RadiusKm is >= 1 and <= 500 &&
+    public PopupPosition Position { get; init; } = PopupPosition.BottomRight;
+
+    public bool Valid() => Enum.IsDefined(Position) && Enum.IsDefined(Scope) && RadiusKm is >= 1 and <= 500 &&
         RepeatMinutes is >= 1 and <= 1440 && MaxAgeMinutes is >= 1 and <= 30 &&
         DurationSeconds is >= 3 and <= 60 && ((QuietFrom == null && QuietUntil == null) ||
         (QuietFrom >= TimeSpan.Zero && QuietUntil >= TimeSpan.Zero && QuietFrom < TimeSpan.FromDays(1) &&
@@ -30,6 +61,7 @@ record PopupRules(bool Watch = true, bool Rare = true, bool Expeditions = true, 
 
     public string? Reason(PathReport p)
     {
+        if (!Wspr && p.Spot.Mode == "WSPR") return null;
         if (Rare && p.Rare) return p.RareLabel == "" ? "Rare station" : "Rare · "+p.RareLabel;
         if (Watch && p.Watch) return "Watchlist";
         if (Expeditions && p.Expedition) return "DXpedition · "+p.Destination;
@@ -76,6 +108,8 @@ record Preferences
     public Sources Sources { get; init; } = new();
     public PopupRules Popups { get; init; } = new();
     public RareStation[] Rare { get; init; } = [];
+    public bool KeepRareOnTop { get; init; }
+    public AlertRules SpotAlerts { get; init; } = new();
     public Continent HiddenContinents { get; init; }
     public bool AlwaysShowPotaSpots { get; init; }
     public bool AlwaysShowExpeditionSpots { get; init; }
@@ -83,7 +117,7 @@ record Preferences
     public Dictionary<string,int> Distances { get; init; } = new();
     public int Minimum(string band, int fallback) =>
         Distances.GetValueOrDefault(band,band is "2m" or "70cm" ? 300 : fallback);
-    public bool Valid() => (HiddenContinents & ~Continent.All) == 0 && Enum.IsDefined(Unit) && Sources != null && Popups?.Valid() == true && Rare is { Length: <= 100 } &&
+    public bool Valid() => (HiddenContinents & ~Continent.All) == 0 && Enum.IsDefined(Unit) && Sources != null && SpotAlerts != null && Popups?.Valid() == true && Rare is { Length: <= 100 } &&
         Distances != null && Distances.All(x => Radio.Bands.ContainsKey(x.Key) && x.Value is >= 0 and <= 20000) &&
         Rare.All(r => r?.Valid() == true) && Rare.DistinctBy(r => r.Call).Count() == Rare.Length;
 

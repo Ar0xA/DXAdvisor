@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -42,7 +43,7 @@ public partial class MainWindow : Window
     Settings saved = new Settings(Example with { Grid="", Call="", Watch=[], Demo=false },"",true).WithExamples();
     Settings? current;
 
-    Window? popup;
+    readonly PassiveToast popup = new();
     bool closed;
     string? availableVersion;
     readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromDays(1) };
@@ -51,6 +52,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "DX Advisor "+Updates.Installed;
+        Alerts.ItemTemplate = new FuncDataTemplate<AlertRow>((item,_) =>
+            item == null ? null : ReportRow(item.Report,item.Minutes));
         SetupCards();
         SetupWindowPlacement();
         RankBy.SelectionChanged += (_,_) => RenderBands();
@@ -63,15 +66,7 @@ public partial class MainWindow : Window
             var previous = saved;
             saved = entries.Apply(saved);
             if (!Persist()) { saved=previous; return; }
-            if (current?.Station.Demo != true) Start(saved);
-        };
-        ExpeditionAlerts.IsCheckedChanged += (_,_) =>
-        {
-            if (current == null || current.Options.Popups.Expeditions == ExpeditionAlerts.IsChecked) return;
-            var rules = saved.Options.Popups with { Expeditions=ExpeditionAlerts.IsChecked == true };
-            saved = saved with { Options=saved.Options with { Popups=rules } };
-            current = current with { Options=saved.Options };
-            Persist();
+            ApplyMonitoringOptions();
         };
         Configure.Click += async (_,_) => await EditStation();
         GetStarted.Click += async (_,_) => await EditStation();
@@ -86,7 +81,7 @@ public partial class MainWindow : Window
         {
             if (current == null || current.Station.Demo || current.Notifications == Notify.IsChecked) return;
             current = saved = saved with { Notifications = Notify.IsChecked == true };
-            if (!saved.Notifications) { notifications.Clear(); DismissToast(); }
+            if (!saved.Notifications) { notifications.Clear(); popup.Dismiss(); }
             Persist();
         };
         timer.Tick += (_,_) => Refresh();
@@ -111,7 +106,7 @@ public partial class MainWindow : Window
             UpdateStatus.Text = "Open this page in your browser: "+page;
         };
         updateTimer.Tick += async (_,_) => await CheckUpdates();
-        Closed += (_,_) => { closed=true; monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); DismissToast(); };
+        Closed += (_,_) => { closed=true; monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); popup.Dismiss(); };
         Opened += async (_,_) =>
         {
             if (SettingsStore.Load(FileName,Example,out var recovered) is {} config)
@@ -200,21 +195,32 @@ public partial class MainWindow : Window
             Layout=changes.Reset ? new CardLayout() : saved.Layout };
         if (!Persist()) { saved=previous; return; }
         if (changes.Reset) ArrangeCards(saved.Layout);
-        if (current?.Station.Demo == true)
+        ApplyMonitoringOptions();
+    }
+
+    void ApplyMonitoringOptions()
+    {
+        if (current == null) return;
+        if (current.Station.Demo)
         {
             current = current with { Options=saved.Options };
-            ExpeditionAlerts.IsChecked = saved.Options.Popups.Expeditions;
+            Render(Radio.Analyze(current.Station,cached,DateTimeOffset.UtcNow,saved.Options),current.Station);
+            return;
         }
-        if (current != null && !current.Station.Demo)
+        if (current.Options.Sources != saved.Options.Sources)
         {
             var page = Info.IsVisible ? Info : (Control)Dashboard;
             Start(saved);
             Page(page);
         }
-        else if (current?.Station.Demo == true)
+        else
         {
-            current = current with { Options=saved.Options };
-            Render(Radio.Analyze(current.Station,cached,DateTimeOffset.UtcNow,saved.Options),current.Station);
+            current = saved;
+            Notify.IsChecked = saved.Notifications;
+            notifications.Clear();
+            if (!saved.Notifications || saved.Options.Popups.Quiet(DateTime.Now.TimeOfDay)) popup.Dismiss();
+            Subscribe(saved,DateTimeOffset.UtcNow,true);
+            Refresh();
         }
     }
 
@@ -242,7 +248,7 @@ public partial class MainWindow : Window
     {
         monitoring.Cancel();
         monitoring = new();
-        DismissToast();
+        popup.Dismiss();
         // Keep live history and the calendar when editing targets. Rebuild grid topics even if calls did not change.
         if (!settings.Options.Sources.Calendar || current?.Station.Demo != false || settings.Station.Demo) cached = [];
         else cached = cached.Where(f => f.Calendar != null).ToList();
@@ -253,7 +259,6 @@ public partial class MainWindow : Window
         generation++;
         Subscribe(settings,DateTimeOffset.UtcNow,true);
         notifications.Clear(settings.Station.Demo);
-        ExpeditionAlerts.IsChecked = settings.Options.Popups.Expeditions;
         Notify.IsChecked = settings.Notifications;
         Notify.IsEnabled = !settings.Station.Demo;
         Directions.SelectedIndex = 0;
@@ -324,14 +329,14 @@ public partial class MainWindow : Window
             Subscribe(config,DateTimeOffset.UtcNow);
             var input = live == null ? cached : [live.Snapshot(), ..cached];
             var data = await Task.Run(() => Radio.Analyze(s,input,DateTimeOffset.UtcNow,config.Options,token),token);
-            if (closed || generation != run) return;
+            if (closed || generation != run || config != current) return;
             Render(data,s);
             if (!s.Demo && IsEnabled) Alert(data);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e)
         {
-            if (!closed && generation == run)
+            if (!closed && generation == run && config == current)
             {
                 nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
                 scanError = "Scan failed · "+e.GetType().Name+". "+e.Message;
@@ -344,7 +349,8 @@ public partial class MainWindow : Window
             if (!closed && generation == run && !config.Station.Demo)
             {
                 busy = false;
-                timer.Start();
+                if (config != current) Refresh();
+                else timer.Start();
             }
         }
     }
@@ -365,33 +371,74 @@ public partial class MainWindow : Window
         return $"{p.Time:HH:mm} {context}   {p.MHz:0.000##} MHz{distance}";
     }
 
-    static void Reports(StackPanel panel,IEnumerable<PathReport> rows,string empty,bool alerts=false)
+    record AlertRow(PathReport Report,int Minutes);
+
+    static Control ReportRow(PathReport p,int? minutes=null)
+    {
+        var row = new Grid { ColumnDefinitions=new("*,Auto"),Margin=new Thickness(0,6),ColumnSpacing=6 };
+        var title = new StackPanel { Spacing=2 };
+        title.Children.Add(Label(p.Target ? p.Message : $"{p.Station}   ·   {p.Band}",0,true));
+        var details = Label(Details(p),0,false,"#526672");
+        ToolTip.SetTip(details,details.Text);
+        title.Children.Add(details);
+        row.Children.Add(title);
+        if (minutes is int age)
+        {
+            var cause = string.Join(" · ",new[] { p.Caption,p.Dx || p.VhfDistance ? p.DistanceReason : "" }.Where(x => x.Length>0));
+            if (cause.Length > 0)
+            {
+                var caption = Label(cause,0,false,"#006658");
+                ToolTip.SetTip(caption,cause);
+                title.Children.Add(caption);
+            }
+            title.Children.Add(Label(p.Observer,0,false,"#536877"));
+            var color = p.Tag switch
+            {
+                "RARE" => "#7642AC",
+                "WATCH" => "#235DB0",
+                "DXPED" => "#B04B0B",
+                "POTA" => "#237538",
+                "DX" or "DIST" => "#007462",
+                _ => "#946200"
+            };
+            var status = new StackPanel { Spacing=3 };
+            Grid.SetColumn(status,1);
+            var tag = Label(p.Tag,0,true,color);
+            tag.HorizontalAlignment = HorizontalAlignment.Right;
+            var elapsed = Label(age == 0 ? "Just now" : $"{age} min ago",0,false,"#536877");
+            elapsed.HorizontalAlignment = HorizontalAlignment.Right;
+            elapsed.FontSize = 11;
+            status.Children.Add(tag);
+            status.Children.Add(elapsed);
+            row.Children.Add(status);
+        }
+        else row.Children.Add(Label(p.Spot.Source,1,true,"#007462"));
+        var spot = p.Spot;
+        ToolTip.SetTip(row,$"{spot.Tx} → {spot.Rx}   /   {p.Direction}   /   {spot.Source}   {spot.Snr:+0;-0;0} dB");
+        return row;
+    }
+
+    void RenderAlerts(Scan data)
+    {
+        // Keep the virtualized list and its scroll position across refreshes.
+        var items = Alerts.Items;
+        int index = 0;
+        foreach (var report in data.Alerts)
+        {
+            var row = new AlertRow(report,Math.Max(0,(int)(data.Now-report.Spot.Time).TotalMinutes));
+            if (index == items.Count) items.Add(row);
+            else if (!row.Equals(items[index])) items[index] = row;
+            index++;
+        }
+        while (items.Count > index) items.RemoveAt(items.Count-1);
+        AlertTitle.Text = $"Spot alerts   {index}";
+        NoAlerts.IsVisible = index == 0;
+    }
+
+    static void Reports(StackPanel panel,IEnumerable<PathReport> rows,string empty)
     {
         panel.Children.Clear();
-        foreach (var p in rows.Take(100))
-        {
-            var row = new Grid { ColumnDefinitions=new("*,Auto"),Margin=new Thickness(0,6,0,6) };
-            var title = new StackPanel { Spacing=2 };
-            title.Children.Add(Label(p.Target ? p.Message : $"{p.Station}   ·   {p.Band}",0,true));
-            title.Children.Add(Label(Details(p),0,false,"#526672"));
-            row.Children.Add(title);
-            if (alerts)
-            {
-                var cause = string.Join(" · ",new[] { p.Caption,p.Dx || p.VhfDistance ? p.DistanceReason : "" }.Where(x => x.Length>0));
-                if (cause.Length > 0)
-                {
-                    var caption = Label(cause,0,false,"#006658");
-                    ToolTip.SetTip(caption,cause);
-                    title.Children.Add(caption);
-                }
-                title.Children.Add(Label(p.Observer,0,false,"#536877"));
-            }
-            var tag = alerts ? p.Tag : p.Spot.Source;
-            row.Children.Add(Label(tag,1,true,alerts ? "#AC490E" : "#007462"));
-            var spot = p.Spot;
-            ToolTip.SetTip(row,$"{spot.Tx} → {spot.Rx}   /   {p.Direction}   /   {spot.Source}   {spot.Snr:+0;-0;0} dB");
-            panel.Children.Add(row);
-        }
+        foreach (var p in rows.Take(100)) panel.Children.Add(ReportRow(p));
         if (panel.Children.Count == 0)
             panel.Children.Add(new TextBlock { Text=empty,TextWrapping=TextWrapping.Wrap,Margin=new(0,12),Foreground=Brush.Parse("#536877") });
     }
@@ -407,8 +454,7 @@ public partial class MainWindow : Window
         var kpSource = data.Sources.FirstOrDefault(f => f.CurrentKp(data.Now) != null);
         ToolTip.SetTip(Weather,kpSource == null ? "See Sources & scoring for Kp status" :
             $"{kpSource.Name} · {kpSource.Observed ?? kpSource.Checked:dd MMM HH:mm} UTC\n{kpSource.Detail}".Trim());
-        AlertTitle.Text = $"Spot alerts   {data.Alerts.Count()}";
-        Reports(Alerts,data.Alerts,"No recent matching spots. Change alert rules in Options.",true);
+        RenderAlerts(data);
         Reports(Heard,data.Heard,"Waiting for local WSJT-X or PSK Reporter decodes.");
         Reports(Receivers,data.Receivers,s.Call == "" ? "Add your callsign in Station & Bands." : "Waiting for a report of your signal.");
         ShowHealth(data,s,health);
@@ -425,7 +471,7 @@ public partial class MainWindow : Window
 
             POTA lists active parks. Reception reports matching the activator, band and mode are tagged with the park reference. A POTA listing alone does not establish a receiver location or affect band scores.
 
-            HamDXMap supplies scheduled DXpedition calls. Recent spots matching those calls are tagged DXPED. US 1×1 calls are recognized by format. Exact watchlist and rare calls use worldwide MQTT filters. DXpeditions use worldwide filters only for Anywhere or Always show. Prefixes and optional possible special events are matched locally.
+            HamDXMap supplies scheduled DXpedition calls. Recent spots matching those calls are tagged DXPED. US 1×1 calls are recognized by format. Exact watchlist and rare calls use worldwide MQTT filters. DXpeditions use worldwide filters for Anywhere or Include worldwide DXpedition spots. Prefixes and optional possible special events are matched locally.
 
             WSPR.live is checked every five minutes for the selected bands. NOAA is checked every ten minutes. The calendar refreshes daily. Retries honor longer service pauses.
 
@@ -482,14 +528,6 @@ public partial class MainWindow : Window
         }
     }
 
-    void DismissToast()
-    {
-        popup?.Close();
-        popup = null;
-        InlineToast.IsVisible = false;
-        InlineToast.Child = null;
-    }
-
     void Alert(Scan data)
     {
         var config = current!;
@@ -506,65 +544,12 @@ public partial class MainWindow : Window
     void ShowNextToast()
     {
         if (closed || !IsEnabled || current == null || current.Station.Demo || Notify.IsChecked != true ||
-            popup != null || InlineToast.IsVisible) return;
+            popup.IsVisible) return;
         var rules = current.Options.Popups;
         var now = DateTimeOffset.UtcNow;
         if (rules.Quiet(now.LocalDateTime.TimeOfDay) || notifications.Next(now,rules) is not {} first) return;
-        var title = Label(first.Message,0,true);
-        title.FontSize = 15;
-        var reason = Label(rules.Reason(first)!,0,true,"#007462");
-        reason.TextWrapping = TextWrapping.Wrap;
-        reason.MaxLines = 2;
-        var details = Label($"{Details(first,true)}   ·   {first.Direction}",0);
-        details.TextWrapping = TextWrapping.Wrap;
-        var content = new StackPanel { Margin=new Thickness(12,9),Spacing=3,Children =
-        {
-            title,
-            details,
-            reason,
-            Label(first.Observer,0,false,"#526672")
-        }};
-        var toast = new Window
-        {
-            Title=first.Message,FontSize=13,ShowActivated=false,ShowInTaskbar=false,
-            Focusable=false,IsHitTestVisible=false,SystemDecorations=SystemDecorations.None,
-            Topmost=true,CanResize=false,WindowStartupLocation=WindowStartupLocation.Manual,
-            Content=content
-        };
-        // Choose the width first, then let the final wrapped text determine the height.
-        content.Measure(new Size(380,double.PositiveInfinity));
-        toast.Width = toast.MinWidth = toast.MaxWidth = Math.Clamp(Math.Ceiling(content.DesiredSize.Width),300,380);
-        toast.SizeToContent = SizeToContent.Height;
-        if ((Screens.ScreenFromWindow(this) ?? Screens.Primary) is {} screen)
-        {
-            void Anchor(Size size)
-            {
-                var position = new PixelPoint(screen.WorkingArea.Right-(int)Math.Round((size.Width+16)*screen.Scaling),
-                    screen.WorkingArea.Bottom-(int)Math.Round((size.Height+16)*screen.Scaling));
-                if (toast.Position != position) toast.Position = position;
-            }
-            content.Measure(new Size(toast.Width,double.PositiveInfinity));
-            Anchor(new Size(toast.Width,content.DesiredSize.Height));
-            toast.SizeChanged += (_,e) => Anchor(e.NewSize);
-        }
-        if (PassiveToast.Prepare(toast))
-        {
-            popup = toast;
-            toast.Show();
-        }
-        else
-        {
-            toast.Content = null;
-            toast.Close();
-            InlineToast.Child = content;
-            InlineToast.IsVisible = true;
-        }
+        popup.Show(this,InlineToast,rules.Position,rules.DurationSeconds,first.Message,
+            $"{Details(first,true)}   ·   {first.Direction}",rules.Reason(first)!,first.Observer,ShowNextToast);
         notifications.Presented(now);
-        DispatcherTimer.RunOnce(() =>
-        {
-            if (popup != toast && InlineToast.Child != content) return;
-            DismissToast();
-            ShowNextToast();
-        },TimeSpan.FromSeconds(rules.DurationSeconds));
     }
 }

@@ -17,7 +17,7 @@
       <Setter Property="CornerRadius" Value="6"/>
       <Setter Property="Cursor" Value="Hand"/>
     </Style>
-    <Style Selector="CheckBox">
+    <Style Selector="ToggleSwitch">
       <Setter Property="MinWidth" Value="90"/>
     </Style>
   </Window.Styles>
@@ -49,7 +49,7 @@
             <WrapPanel Name="BandOptions"/>
             <TextBlock Text="Modes" FontWeight="Bold" FontSize="15"/>
             <WrapPanel Name="ModeOptions"/>
-            <TextBlock Text="Select WSPR to show its column, alerts and personal reports. Beacon data still contributes to the overall score when unchecked." TextWrapping="Wrap" Foreground="#536877"/>
+            <TextBlock Text="Turn on WSPR to show its column, alerts and personal reports. Beacon data still contributes to the overall score when WSPR is off." TextWrapping="Wrap" Foreground="#536877"/>
           </StackPanel>
         </Border>
         <Border Classes="card">

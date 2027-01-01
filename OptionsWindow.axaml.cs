@@ -11,11 +11,11 @@ public partial class OptionsWindow : Window
     readonly Dictionary<string,(TextBox Box,TextBlock Label)> distances = new();
     readonly Dictionary<string,int> limits = new();
     DistanceUnit unit;
-    readonly Dictionary<Continent,CheckBox> continentBoxes = new();
-    readonly List<RareStation> stations = [];
-    string[] watchCalls = [];
+    readonly Dictionary<Continent,ToggleSwitch> continentBoxes = new();
+    WatchEntries watchEntries = new([],[]);
+    AlertRules spotAlerts = new();
+    PopupRules popups = new();
     bool reset;
-    string originalCall = "", originalLabel = "";
 
     public OptionsWindow() => InitializeComponent();
 
@@ -44,7 +44,7 @@ public partial class OptionsWindow : Window
                 Continent.SouthAmerica => "South America",
                 _ => area.ToString()
             };
-            var box = new CheckBox { Content=name, IsChecked=prefs.HiddenContinents.HasFlag(area) };
+            var box = new ToggleSwitch { Content=name, IsChecked=prefs.HiddenContinents.HasFlag(area) };
             Grid.SetColumn(box,continentBoxes.Count%3);
             Grid.SetRow(box,continentBoxes.Count/3);
             ContinentFilters.Children.Add(box);
@@ -57,18 +57,44 @@ public partial class OptionsWindow : Window
 
         var rules = prefs.Popups;
         Master.IsChecked = settings.Notifications;
-        Watch.IsChecked = rules.Watch;
-        Rare.IsChecked = rules.Rare;
-        Expeditions.IsChecked = rules.Expeditions;
-        PotaAlerts.IsChecked = rules.Pota;
         AlwaysShowExpeditionSpots.IsChecked = prefs.AlwaysShowExpeditionSpots;
-        Events.IsChecked = rules.Events;
-        PossibleEvents.IsChecked = rules.PossibleEvents;
-        Distance.IsChecked = rules.Dx;
-        Vhf.IsChecked = rules.TwoMeters;
-        Uhf.IsChecked = rules.SeventyCm;
+        spotAlerts = prefs.SpotAlerts;
+        popups = rules;
+        AddAlertRow("Watchlist", r => r.Watch, (r,on) => r with { Watch=on });
+        AddAlertRow("Rare stations", r => r.Rare, (r,on) => r with { Rare=on });
+        AddAlertRow("DXpeditions", r => r.Expeditions, (r,on) => r with { Expeditions=on });
+        AddAlertRow("US 1×1 events", r => r.Events, (r,on) => r with { Events=on });
+        AddAlertRow("DX distance", r => r.Dx, (r,on) => r with { Dx=on });
+        AddAlertRow("2m distance", r => r.TwoMeters, (r,on) => r with { TwoMeters=on });
+        AddAlertRow("70cm distance", r => r.SeventyCm, (r,on) => r with { SeventyCm=on });
+        AddAlertRow("POTA", r => r.Pota, (r,on) => r with { Pota=on });
+        AddAlertRow("Possible special events", r => r.PossibleEvents, (r,on) => r with { PossibleEvents=on },
+            "Match anniversary-style calls such as PA100RADIO. Pattern matches are not verified events.");
+        AddAlertRow("Include WSPR reports", r => r.Wspr, (r,on) => r with { Wspr=on },
+            "Allow WSPR reports that match an enabled alert type.");
+        Master.IsCheckedChanged += (_,_) => UpdateSwitches();
+        UpdateSwitches();
+
+        var preview = new PassiveToast();
+        Closed += (_,_) => preview.Dismiss();
+        TestPopup.Click += (_,_) =>
+        {
+            if (preview.IsVisible)
+            {
+                preview.Dismiss();
+                TestPopup.Content = "Test pop-up";
+                return;
+            }
+            if (!ReadDuration(out var seconds)) return;
+            Problem.Text = "";
+            TestPopup.Content = "Dismiss test";
+            preview.Show(this,PreviewFallback,(PopupPosition)PopupLocation.SelectedIndex,seconds,
+                "DX Advisor · Test pop-up",$"{DateTimeOffset.UtcNow:HH:mm} UTC   14.074 MHz   ·   FT8",
+                "Watchlist",$"Sample report · {seconds} seconds",() => TestPopup.Content = "Test pop-up");
+        };
         MaxAge.Text = rules.MaxAgeMinutes.ToString();
         Repeat.Text = rules.RepeatMinutes.ToString();
+        PopupLocation.SelectedIndex = (int)rules.Position;
         Duration.Text = rules.DurationSeconds.ToString();
         Quiet.IsChecked = rules.QuietFrom.HasValue;
         From.Text = (rules.QuietFrom ?? TimeSpan.FromHours(22)).ToString(@"hh\:mm");
@@ -114,28 +140,13 @@ public partial class OptionsWindow : Window
             ShowDistances();
         };
 
-        watchCalls = settings.Station.Watch;
-        stations.AddRange(prefs.Rare);
+        watchEntries = WatchEntries.From(settings);
         EditWatchlist.Click += async (_,_) =>
         {
-            if (!CommitRareEdit()) return;
-            var editor = new WatchEditor(new WatchEntries(watchCalls,stations.ToArray()));
-            if (await editor.ShowDialog<WatchEntries?>(this) is not {} entries) return;
-            watchCalls = entries.Watch;
-            stations.Clear();
-            stations.AddRange(entries.Rare);
-            ListStations();
+            var editor = new WatchEditor(watchEntries);
+            if (await editor.ShowDialog<WatchEntries?>(this) is {} entries)
+                watchEntries = entries;
         };
-        RareList.SelectionChanged += (_,_) => EditEntry(RareList.SelectedIndex);
-        AddStation.Click += (_,_) => UpdateRare();
-        NewEntry.Click += (_,_) => { RareList.SelectedIndex=-1; EditEntry(-1); };
-        RemoveStation.Click += (_,_) =>
-        {
-            if (RareList.SelectedIndex < 0) return;
-            stations.RemoveAt(RareList.SelectedIndex);
-            ListStations();
-        };
-        ListStations();
         var calendar = reports.FirstOrDefault(f => f.Name == "HamDXMap");
         var active = Expedition.ActiveCalls(reports,DateTimeOffset.UtcNow);
         CalendarStatus.Text = !sources.Calendar ? "Calendar disabled" : calendar == null ? "Start monitoring to load the calendar" :
@@ -160,7 +171,45 @@ public partial class OptionsWindow : Window
             ResetCards.IsEnabled = false;
         };
         DialogActions.Bind(this,Commit,Dismiss,Save);
-        Tabs.SelectedIndex = bands ? 1 : 0;
+        if (bands) Tabs.SelectedItem = DistancesTab;
+    }
+
+    void UpdateSwitches()
+    {
+        PopupHeading.Opacity = Master.IsChecked == true ? 1 : 0.55;
+        AlwaysShowPotaSpots.IsEnabled = spotAlerts.Pota;
+        AlwaysShowExpeditionSpots.IsEnabled = spotAlerts.Expeditions;
+    }
+
+    void AddAlertRow(string title, Func<AlertRules,bool> read, Func<AlertRules,bool,AlertRules> update, string? tip=null)
+    {
+        int row = AlertGrid.RowDefinitions.Count;
+        AlertGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        var label = new TextBlock { Text=title, VerticalAlignment=VerticalAlignment.Center };
+        if (tip != null) ToolTip.SetTip(label,tip);
+        Grid.SetRow(label,row);
+        AlertGrid.Children.Add(label);
+
+        ToggleSwitch AddSwitch(int column,string channel,bool enabled)
+        {
+            var toggle = new ToggleSwitch { IsChecked=enabled, HorizontalAlignment=HorizontalAlignment.Center,
+                Width=40, HorizontalContentAlignment=HorizontalAlignment.Center };
+            Avalonia.Automation.AutomationProperties.SetName(toggle,title+" "+channel);
+            Grid.SetRow(toggle,row);
+            Grid.SetColumn(toggle,column);
+            AlertGrid.Children.Add(toggle);
+            return toggle;
+        }
+        var spot = AddSwitch(1,"spot alerts",read(spotAlerts));
+        var popup = AddSwitch(2,"pop-ups",read(popups));
+        popup.IsEnabled = Master.IsChecked == true;
+        Master.IsCheckedChanged += (_,_) => popup.IsEnabled = Master.IsChecked == true;
+        spot.IsCheckedChanged += (_,_) =>
+        {
+            spotAlerts = update(spotAlerts,spot.IsChecked == true);
+            UpdateSwitches();
+        };
+        popup.IsCheckedChanged += (_,_) => popups = (PopupRules)update(popups,popup.IsChecked == true);
     }
 
     void ToggleQuiet() => From.IsEnabled = Until.IsEnabled = Quiet.IsChecked == true;
@@ -177,46 +226,10 @@ public partial class OptionsWindow : Window
         };
     }
 
-    void EditEntry(int index)
+    void Invalid(string message, TabItem tab)
     {
-        var entry = index >= 0 && index < stations.Count ? stations[index] : null;
-        RareCall.Text = originalCall = entry?.Call ?? "";
-        RareNote.Text = originalLabel = entry?.Label ?? "";
-        AddStation.Content = entry == null ? "Add station" : "Update";
-        RemoveStation.IsEnabled = entry != null;
-        Problem.Text = "";
-    }
-
-    void ListStations()
-    {
-        RareList.SelectedIndex = -1;
-        RareList.ItemsSource = stations.Select(x => x.Label == "" ? x.Call : $"{x.Call}    ·    {x.Label}").ToArray();
-        RareCount.Text = $"{stations.Count} of 100 entries";
-        EditEntry(-1);
-    }
-
-    bool CommitRareEdit() => (RareCall.Text == originalCall && RareNote.Text == originalLabel) || UpdateRare();
-
-    bool UpdateRare()
-    {
-        int index = RareList.SelectedIndex;
-        var entry = new RareStation(RareCall.Text?.Trim().ToUpperInvariant() ?? "", RareNote.Text?.Trim() ?? "");
-        if (!entry.Valid()) return Invalid("Enter a call or prefix, for example 4U1UN or 3Y0*.",2);
-        if (stations.Where((_,i) => i != index).Any(x => x.Call == entry.Call))
-            return Invalid("This call is already listed. Select its row to edit it.",2);
-        if (index >= 0) stations[index] = entry;
-        else if (stations.Count == 100) return Invalid("The rare list holds up to 100 entries.",2);
-        else stations.Add(entry);
-        ListStations();
-        RareCall.Focus();
-        return true;
-    }
-
-    bool Invalid(string message, int tab)
-    {
-        Tabs.SelectedIndex = tab;
+        Tabs.SelectedItem = tab;
         Problem.Text = message;
-        return false;
     }
 
     void ShowDistances()
@@ -235,7 +248,7 @@ public partial class OptionsWindow : Window
         {
             if (!unit.TryRead(field.Box.Text,limits[band],out var km))
             {
-                Invalid($"Enter 0–{unit.FromKm(20000)} {unit.Symbol()} for {band}.",1);
+                Invalid($"Enter 0–{unit.FromKm(20000)} {unit.Symbol()} for {band}.",DistancesTab);
                 field.Box.Focus();
                 return false;
             }
@@ -244,16 +257,24 @@ public partial class OptionsWindow : Window
         return true;
     }
 
+    bool ReadDuration(out int seconds)
+    {
+        if (int.TryParse(Duration.Text,out seconds) && seconds is >= 3 and <= 60) return true;
+        Invalid("Enter a duration between 3 and 60 seconds.",PopupsTab);
+        Duration.Focus();
+        return false;
+    }
+
     void Save()
     {
-        if (!ReadDistances()) return;
+        if (!ReadDistances() || !ReadDuration(out var seconds)) return;
         TimeSpan? start = null, end = null;
         if (Quiet.IsChecked == true)
         {
             if (!TimeSpan.TryParseExact(From.Text,@"hh\:mm",CultureInfo.InvariantCulture,out var a) ||
                 !TimeSpan.TryParseExact(Until.Text,@"hh\:mm",CultureInfo.InvariantCulture,out var b) || a == b)
             {
-                Invalid("Use two different local times in HH:mm format.",0);
+                Invalid("Use two different local times in HH:mm format.",PopupsTab);
                 return;
             }
             start = a;
@@ -261,26 +282,31 @@ public partial class OptionsWindow : Window
         }
         int Number(TextBox field) => int.TryParse(field.Text,out var n) ? n : -1;
         var scope = (ReceiverScope)Area.SelectedIndex;
-        var rules = new PopupRules(Watch.IsChecked == true, Rare.IsChecked == true, Expeditions.IsChecked == true,
-            Events.IsChecked == true, Distance.IsChecked == true,Vhf.IsChecked == true,Uhf.IsChecked == true,
-            Number(Repeat),Number(MaxAge),Number(Duration),start,end,scope,
-            scope == ReceiverScope.Nearby ? Number(Radius) : Math.Clamp(Number(Radius),1,500),PotaAlerts.IsChecked == true,
-            PossibleEvents.IsChecked == true);
+        var rules = popups with
+        {
+            Position=(PopupPosition)PopupLocation.SelectedIndex,
+            RepeatMinutes=Number(Repeat), MaxAgeMinutes=Number(MaxAge), DurationSeconds=seconds,
+            QuietFrom=start, QuietUntil=end, Scope=scope,
+            RadiusKm=scope == ReceiverScope.Nearby ? Number(Radius) : Math.Clamp(Number(Radius),1,500)
+        };
         if (!rules.Valid())
         {
-            Invalid("Use 1–30 min age, 1–1440 min repeat, 3–60 sec display and 1–500 km nearby.",0);
+            if (rules.RadiusKm is < 1 or > 500)
+                Invalid("Enter a nearby radius between 1 and 500 km.",FiltersTab);
+            else
+                Invalid("Use 1–30 minutes for spot age and 1–1440 minutes for repeats.",PopupsTab);
             return;
         }
-        if (!CommitRareEdit()) return;
         var sources = new Sources(Live.IsChecked == true,Psk.IsChecked == true,Wspr.IsChecked == true,Noaa.IsChecked == true,
             Rbn.IsChecked == true,Log.IsChecked == true,Calendar.IsChecked == true,PotaSource.IsChecked == true,Cluster.IsChecked == true,
             PublicDns.IsChecked == true);
         var hidden = Continent.None;
         foreach (var (area,box) in continentBoxes)
             if (box.IsChecked == true) hidden |= area;
-        var prefs = new Preferences { HiddenContinents=hidden, Sources=sources, Popups=rules, Rare=stations.ToArray(), Distances=limits, Unit=unit,
-            AlwaysShowPotaSpots=AlwaysShowPotaSpots.IsChecked == true,
+        var prefs = new Preferences { HiddenContinents=hidden, Sources=sources, Popups=rules, Rare=watchEntries.Rare, Distances=limits, Unit=unit,
+            SpotAlerts=spotAlerts,
+            KeepRareOnTop=watchEntries.KeepRareOnTop, AlwaysShowPotaSpots=AlwaysShowPotaSpots.IsChecked == true,
             AlwaysShowExpeditionSpots=AlwaysShowExpeditionSpots.IsChecked == true };
-        Close(((Preferences Options,string[] Watch,bool Enabled,bool Reset)?)(prefs,watchCalls,Master.IsChecked == true,reset));
+        Close(((Preferences Options,string[] Watch,bool Enabled,bool Reset)?)(prefs,watchEntries.Watch,Master.IsChecked == true,reset));
     }
 }
