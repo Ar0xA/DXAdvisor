@@ -108,11 +108,11 @@ Live monitoring uses a single MQTT connection. Changes to the watchlist, receive
 The app normally checks due work roughly once a minute. For HTTP feeds, failed DNS lookups schedule DNS-only checks after 30 seconds, 1 minute, 2 minutes and then every 5 minutes. Connection failures use the same backoff, except that PSK history and WSPR keep a five-minute minimum after an ambiguous send. After DNS recovers, the next eligible request resumes normal polling. Timeouts retain the existing retry interval. Repeated HTTP 5xx errors double the retry interval up to an hour. HTTP 429 and longer server retry deadlines take precedence. **Check sources** displays retry countdowns during monitoring. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
 
 ## Images
-<img width="1148" height="834" alt="image" src="https://github.com/user-attachments/assets/a957999c-ce3c-4668-b458-b521c5979b1e" />
-<img width="1220" height="892" alt="image" src="https://github.com/user-attachments/assets/a29bb691-1d1c-4055-8acf-6e1eb67d7828" />
-<img width="1211" height="886" alt="image" src="https://github.com/user-attachments/assets/dffb6d83-cd6e-448d-8ff8-0d372575a146" />
-<img width="538" height="258" alt="image" src="https://github.com/user-attachments/assets/4ad88395-a393-4e73-95a2-e6cc2f2642e5" />
+<img width="1311" height="1042" alt="image" src="https://github.com/user-attachments/assets/e9b2bdc6-37fe-4487-98ce-c75152f757ca" />
+<img width="888" height="767" alt="image" src="https://github.com/user-attachments/assets/fc080888-dc73-4ed6-9d84-36380b55faf3" />
+<img width="880" height="1149" alt="image" src="https://github.com/user-attachments/assets/d9b0f08c-6ba3-407c-9df2-e8609530bee8" />
 
+## Build from source
 
 ## Build from source
 
