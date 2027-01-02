@@ -126,10 +126,28 @@ Live monitoring uses a single MQTT connection. Changes to the watchlist, receive
 
 The app checks for due work at least once a minute during normal monitoring, waking earlier for shorter feed deadlines. Source status shows **Checking** while waiting for the first response. WSPR and RBN skip malformed records in otherwise usable responses. For HTTP feeds, failed DNS lookups schedule DNS-only checks after 30 seconds, 1 minute, 2 minutes and then every 5 minutes. Connection failures use the same backoff, except that PSK history and WSPR keep a five-minute minimum after an ambiguous send. After DNS recovers, the next eligible request resumes normal polling. Timeouts retain the existing retry interval. Repeated HTTP 5xx errors double the retry interval up to an hour. HTTP 429 and longer server retry deadlines take precedence. **Check sources** displays retry countdowns during monitoring. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
 
-## Images
-<img width="1311" height="1042" alt="image" src="https://github.com/user-attachments/assets/e9b2bdc6-37fe-4487-98ce-c75152f757ca" />
-<img width="888" height="767" alt="image" src="https://github.com/user-attachments/assets/fc080888-dc73-4ed6-9d84-36380b55faf3" />
-<img width="880" height="1149" alt="image" src="https://github.com/user-attachments/assets/d9b0f08c-6ba3-407c-9df2-e8609530bee8" />
+## Screenshots
+
+DX Advisor 0.6.1b in sample mode with the HF outlook pinned beside Kp.
+
+![Dashboard showing day and night HF ratings, band activity led by 20m, and recent spot alerts](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.6.1b/dashboard.png)
+
+<details>
+<summary>Station &amp; Bands, notifications and logging</summary>
+
+### Station & Bands
+
+![Grid square, callsign, band and mode selection, and the optional WSJT-X log path](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.6.1b/station.png)
+
+### Notifications
+
+![Separate controls for spot alerts and desktop pop-ups by alert type](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.6.1b/options.png)
+
+### Logging
+
+![Diagnostic logging set to Normal with the default 60-minute retention](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.6.1b/logging.png)
+
+</details>
 
 ## Build from source
 
