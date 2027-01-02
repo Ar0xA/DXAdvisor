@@ -9,7 +9,7 @@ test "$(uname -m)" = arm64
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
 cp package/DXAdvisor "$bin"
 chmod +x "$bin"
-lipo -verify_arch arm64 "$bin"
+test "$(lipo "$bin" -archs)" = arm64
 cp LICENSE readme.md "$app/Contents/Resources/"
 version=$(dotnet msbuild DXAdvisor.csproj -getProperty:Version)
 number=${version%%-*}
