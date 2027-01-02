@@ -14,6 +14,7 @@ The Mac preview is ad-hoc signed without Apple notarization. macOS may block fir
 
 ## Try it
 
+- Enable **Options → Forecasts → Calculate locally**. Open **Forecast** next to **HF outlook**, choose a destination and select **Check**. A highlighted recommendation shows what to try now or when to try again. The dashboard identifies the destination by city or custom grid. Mode headings stay visible as you scroll. The background VOACAP calculation covers up to six UTC hours. An optional self-hosted OpenHamClock server is also supported. Both choices start off and leave live band scores unchanged.
 - Close a DX Advisor pop-up with the **×**. The rest of the alert stays click-through. System notifications keep their usual controls.
 - Choose **Why this band?** to see what drove the recommendation. Select any active band for its score breakdown and up to an hour of history. **Limited data** flags gaps in the evidence behind the overall recommendation.
 - Open **Options → Scoring** to try DX hunter, Activity, My station or Regional. Choose Custom to adjust six weights. **Restore scoring defaults** returns to Balanced and includes personal transmissions again. Save to apply or cancel to undo.

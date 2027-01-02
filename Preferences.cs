@@ -108,6 +108,7 @@ static class DistanceUnits
 
 record Preferences
 {
+    public ForecastOptions Forecast { get; init; } = new();
     public Scoring Scoring { get; init; } = new();
     public LogLevel Logging { get; init; }
     public int LogMinutes { get; init; } = 60;

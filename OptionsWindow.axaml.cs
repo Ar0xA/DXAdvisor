@@ -22,6 +22,22 @@ public partial class OptionsWindow : Window
     internal OptionsWindow(Settings settings, List<Feed> reports, bool bands) : this()
     {
         var prefs = settings.Options;
+        ForecastChoice.SelectionChanged += (_,_) =>
+        {
+            if (Tabs.SelectedItem==ForecastTab) Problem.Text="";
+            LocalInfo.IsVisible=ForecastChoice.SelectedIndex==1;
+            ServerInfo.IsVisible=ForecastChoice.SelectedIndex==2;
+            ForecastPower.IsVisible=ForecastChoice.SelectedIndex>0;
+        };
+        void SetForecast(ForecastOptions f)
+        {
+            ForecastChoice.SelectedIndex=(int)f.Source;
+            ForecastHost.Text=f.Server;
+            ForecastAntenna.SelectedIndex=f.Antenna;
+            ForecastWatts.Text=f.Watts.ToString();
+        }
+        SetForecast(prefs.Forecast);
+        ResetForecast.Click += (_,_)=>SetForecast(new());
         Verbosity.SelectedIndex = (int)prefs.Logging;
         Retention.Text = prefs.LogMinutes.ToString();
         OpenLogs.Click += (_,_) =>
@@ -338,6 +354,14 @@ public partial class OptionsWindow : Window
             Invalid("Keep logs for 1 to 10,080 minutes.",LoggingTab);
             return;
         }
+        var source=(ForecastSource)ForecastChoice.SelectedIndex;
+        if (!int.TryParse(ForecastWatts.Text,out int watts) || watts is <1 or >1500)
+        {
+            if (source!=ForecastSource.Off) { Invalid("Use 1 to 1500 watts.",ForecastTab); return; }
+            watts=100;
+        }
+        var forecast=new ForecastOptions(source,watts,ForecastHost.Text?.Trim() ?? "",ForecastAntenna.SelectedIndex);
+        if (!forecast.Valid()) { Invalid("Enter the HTTPS server address without a path, or HTTP on localhost.",ForecastTab); return; }
         TimeSpan? start = null, end = null;
         if (Quiet.IsChecked == true)
         {
@@ -380,7 +404,7 @@ public partial class OptionsWindow : Window
         var hidden = Continent.None;
         foreach (var (area,box) in continentBoxes)
             if (box.IsChecked == true) hidden |= area;
-        var prefs = new Preferences { Scoring=scoring, HiddenContinents=hidden, Sources=sources, Popups=rules, Rare=watchEntries.Rare, Distances=limits, Unit=unit,
+        var prefs = new Preferences { Forecast=forecast, Scoring=scoring, HiddenContinents=hidden, Sources=sources, Popups=rules, Rare=watchEntries.Rare, Distances=limits, Unit=unit,
             Logging=(LogLevel)Verbosity.SelectedIndex, LogMinutes=minutes, SpotAlerts=spotAlerts,
             KeepRareOnTop=watchEntries.KeepRareOnTop, AlwaysShowPotaSpots=AlwaysShowPotaSpots.IsChecked == true,
             AlwaysShowExpeditionSpots=AlwaysShowExpeditionSpots.IsChecked == true };

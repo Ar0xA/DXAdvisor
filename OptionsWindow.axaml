@@ -22,8 +22,8 @@
     </Style>
     <Style Selector="TabItem">
       <Setter Property="FontSize" Value="14"/>
-      <Setter Property="Padding" Value="11,7"/>
-      <Setter Property="MinHeight" Value="36"/>
+      <Setter Property="Padding" Value="11,5"/>
+      <Setter Property="MinHeight" Value="34"/>
     </Style>
     <Style Selector="ToggleSwitch">
       <Setter Property="MinWidth" Value="0"/>
@@ -239,6 +239,36 @@
             <TextBlock Classes="help" Text="One rolling file keeps the last 60 minutes by default. Choose 1 to 10,080 minutes (7 days). Saving a shorter window removes older entries."/>
             <Button Name="ResetLogs" Content="Restore logging defaults"/>
             <Button Name="OpenLogs" Content="Open log folder"/>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Forecasts" Name="ForecastTab">
+        <ScrollViewer>
+          <StackPanel Margin="16,4,18,8" Spacing="10">
+            <TextBlock Classes="title" Text="What can I work?"/>
+            <TextBlock Classes="help" Text="Estimate FT8, CW and SSB to a destination from HF outlook. Live activity scores stay the same."/>
+            <ComboBox Name="ForecastChoice" HorizontalAlignment="Stretch">
+              <ComboBoxItem Content="Off"/>
+              <ComboBoxItem Content="Calculate locally · VOACAP"/>
+              <ComboBoxItem Content="Use my OpenHamClock server"/>
+            </ComboBox>
+            <StackPanel Name="LocalInfo" Spacing="6">
+              <TextBlock Classes="help" Text="Runs on request in the background. Reuses up to six hours of results. No forecast data leaves this device."/>
+              <TextBlock Classes="field" Text="Antenna at both ends"/>
+              <ComboBox Name="ForecastAntenna" HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="Dipole"/><ComboBoxItem Content="Vertical"/><ComboBoxItem Content="Isotropic"/>
+              </ComboBox>
+            </StackPanel>
+            <StackPanel Name="ServerInfo" Spacing="6">
+              <TextBlock Classes="field" Text="Your OpenHamClock server"/>
+              <TextBox Name="ForecastHost" Watermark="https://radio.example.org"/>
+              <TextBlock Classes="help" Text="On request, sends the centres of both four-character grids, mode, power and isotropic antenna to this server. No callsign. No automatic fallback."/>
+            </StackPanel>
+            <StackPanel Name="ForecastPower" Orientation="Horizontal" Spacing="10">
+              <TextBlock Classes="field" Text="Transmit power (W)"/>
+              <TextBox Name="ForecastWatts" Width="85" MaxLength="4"/>
+            </StackPanel>
+            <Button Name="ResetForecast" Content="Restore forecast defaults"/>
           </StackPanel>
         </ScrollViewer>
       </TabItem>

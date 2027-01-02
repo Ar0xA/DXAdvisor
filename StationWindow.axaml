@@ -43,6 +43,12 @@
             </StackPanel>
           </Grid>
         </Border>
+        <Border Name="ForecastSetup" Classes="card">
+          <StackPanel Spacing="2">
+            <CheckBox Name="CalculateHere" Content="Calculate HF forecasts locally when I ask" FontWeight="SemiBold"/>
+            <TextBlock Text="Optional · Uses CPU on demand. You can also set up a server in Options → Forecasts." Foreground="#536877" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
         <Border Classes="card">
           <StackPanel Spacing="6">
             <TextBlock Text="Bands" FontWeight="Bold" FontSize="15"/>

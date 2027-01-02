@@ -129,7 +129,7 @@ public partial class MainWindow : Window
             UpdateStatus.Text = "Open this page in your browser: "+page;
         };
         updateTimer.Tick += async (_,_) => await CheckUpdates();
-        Closed += (_,_) => { closed=true; udp?.Dispose(); monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); partialResults.Stop(); popup.Dismiss(); };
+        Closed += (_,_) => { closed=true; forecasts.Clear(); udp?.Dispose(); monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); partialResults.Stop(); popup.Dismiss(); };
         Opened += async (_,_) =>
         {
             var config = SettingsStore.Load(FileName,Example,out var recovered);
@@ -181,10 +181,12 @@ public partial class MainWindow : Window
         Start(result.Value ? saved : new Settings(Example,"",false) { Options=saved.Options });
     }
 
-    bool SaveStation(Selection station,string path)
+    bool SaveStation(Selection station,string path,bool? local)
     {
         var previous = saved;
         saved = saved with { Station=station with { Watch=saved.Station.Watch }, Path=path };
+        if (local==true && saved.Options.Forecast.Source==ForecastSource.Off)
+            saved=saved with { Options=saved.Options with { Forecast=saved.Options.Forecast with { Source=ForecastSource.Local } } };
         if (Persist()) return true;
         saved = previous;
         return false;
@@ -231,6 +233,7 @@ public partial class MainWindow : Window
     void ApplyMonitoringOptions()
     {
         if (current == null) return;
+        if (current.Options.Forecast!=saved.Options.Forecast) ClearForecasts();
         if (current.Options.Scoring!=saved.Options.Scoring) history.Clear();
         if (current.Station.Demo)
         {
@@ -248,6 +251,7 @@ public partial class MainWindow : Window
         {
             if (current.Options.Popups.UseSystemNotifications != saved.Options.Popups.UseSystemNotifications) popup.Dismiss();
             current = saved;
+            UpdateOutlook();
             Notify.IsChecked = saved.Notifications;
             notifications.Clear();
             if (!saved.Notifications || saved.Options.Popups.Quiet(DateTime.Now.TimeOfDay)) popup.Dismiss();
@@ -279,6 +283,7 @@ public partial class MainWindow : Window
     void Start(Settings settings)
     {
         AppLog.Current?.Write(settings.Station.Demo ? "Sample mode started" : "Monitoring started");
+        ClearForecasts();
         monitoring.Cancel();
         monitoring = new();
         udp?.Dispose();

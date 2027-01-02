@@ -11,6 +11,9 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Continents.txt" />
+    <EmbeddedResource Include="Propagation/*.gz;Propagation/*.json" />
+    <None Update="Propagation/VOA-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" TargetPath="VOA-LICENSE.txt" ExcludeFromSingleFile="true" />
+    <PackageReference Include="danisss9.Lite.QuickJs" Version="0.6.0" ExcludeAssets="compile;runtime" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.12" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.12" />
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />

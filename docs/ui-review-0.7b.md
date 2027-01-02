@@ -31,3 +31,27 @@ The cases exercised widths of 830, 999, 1000, 1010 and 1200 logical pixels, incl
 - Do users understand that excluding their transmissions still leaves **Heard me** visible?
 - Can keyboard and screen-reader users follow a band as its position changes during a live opening?
 - Do the percentages make sense when adjusting one slider changes the other shares?
+
+## Forecast follow-up
+
+All 100 desktop scenarios opened **What can I work?** with fixture data, checked the forecast panel dimensions, verified the off default, switched between local and server controls, rejected a blank server and reset the forecast settings. Review of the minimum-size settings screenshot revealed a stale error after switching away from the server. Changing the source now clears it.
+
+A separate calculation in the headless Linux window used JO22 to PM95 on five HF bands. It took about 1.8 seconds in the background and about 5 ms to render the cached result in one run. This measures a desktop test build. Real-world propagation accuracy, phone performance and subjective usability still need field checks.
+
+### Simulated reviewer feedback
+
+Three reviews covered operator profiles 1–34, setup profiles 35–74 and accessibility profiles 75–100. Each group rechecked the changes it requested and found its issues addressed.
+
+- Show the starting grid and destination together. Use **Other grid** for manual entry.
+- Keep all three comparison columns. Restrict recommendations for now and later to the station’s selected modes.
+- Add accessible names for the fields and ratings and announce the result summary. Keep the route and summary visible while longer tables scroll.
+
+[Desktop forecast preview](forecast-preview.png) shows an actual local calculation for the sample station. The Linux worker averaged 48–51% of one CPU core and peaked at about 66–67 MiB of resident memory during three tests. It exited after each route. All 402 band, mode and hour results matched the earlier implementation. This checks implementation consistency. It does not validate the predictions against real contacts.
+
+### Recommendation-first layout
+
+The simulated reviews found that a wall of identical ratings hid the best time to try again. The revised desktop panel puts the suggestion above the table and collapses the comparison when all available ratings are difficult. The dashboard shortcut opens the forecast directly. All three groups approved the revised renders. The 100 scenarios also checked the shortcut, the result after closing the panel, and access to global conditions. A separate low-rating case exercised the collapsed table.
+
+### Destination and scrolling checks
+
+All 100 desktop scenarios scrolled the forecast rows and verified that the FT8 heading stayed in place. The tests checked the dashboard summary with Tokyo, San Francisco and a custom locator. Separate checks covered scrolling inside the expanded low-rating comparison and technical details. Opening technical details temporarily hides the comparison to keep the panel compact.

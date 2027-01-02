@@ -10,6 +10,7 @@ sealed class App : Application
     public static void Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+        if (args is ["--forecast-worker"]) { ForecastWorker.Execute(); return; }
         if (args.Contains("--self-test"))
         {
             Checks.Run();

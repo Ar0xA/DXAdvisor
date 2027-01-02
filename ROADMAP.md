@@ -21,6 +21,10 @@ This beta combines the proposed 0.7b and 0.8b milestones. The next planned build
 - [x] Keep Balanced as the upgrade default. Add four alternative profiles, six custom weights, a transmission filter and a scoring reset that leaves other settings alone.
 - [x] Show the reason behind a recommendation, limited coverage, latest evidence and one hour of sampled scores on demand.
 - [x] Offer opt-in HamQTH cluster and RBN feeds and local WSJT-X UDP reception. Check both live HTTP responses and synthetic UDP messages.
+- [x] Add opt-in background VOACAP and self-hosted OpenHamClock forecasts for FT8, CW and SSB. Keep live scores independent.
+- [ ] Compare estimates with actual contacts on several routes and test a self-hosted OpenHamClock deployment.
+- [x] Port the forecasts to the separate Android 0.1.5 preview. Local calculations are opt-in, run on request in the foreground and reuse hourly results.
+- [ ] Measure cold-start latency, CPU, peak memory and battery use on an ARM64 phone. Check cancellation, TalkBack, large text and 16 KB page compatibility before wider Android testing.
 - [x] Exercise the revised UI in 100 simulated desktop scenarios. See the [review findings](docs/ui-review-0.7b.md) for limitations.
 - [ ] Compare the default and custom scores on a physical station. Verify reset, cancel, restart and an upgrade from 0.6.1b. Confirm that excluding transmissions keeps local reception and alerts intact.
 - [ ] Test WSJT-X with a real radio, a busy port and simultaneous file logging. Compare the extra feeds with the primary sources during an outage.

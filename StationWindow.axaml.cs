@@ -7,9 +7,11 @@ public partial class StationWindow : Window
 {
     public StationWindow() => InitializeComponent();
 
-    internal StationWindow(Settings settings,bool? sample,Func<Selection,string,bool> save) : this()
+    internal StationWindow(Settings settings,bool? sample,Func<Selection,string,bool?,bool> save) : this()
     {
         var station = settings.Station;
+        ForecastSetup.IsVisible = string.IsNullOrEmpty(station.Grid) && settings.Options.Forecast.Source==ForecastSource.Off;
+        CalculateHere.IsChecked=false;
         Locator.Text = station.Grid;
         Callsign.Text = station.Call;
         LogPath.Text = settings.Path;
@@ -37,7 +39,7 @@ public partial class StationWindow : Window
                 Problem.Text = "Use a 4 or 6 character grid, a valid callsign or blank, and at least one band and mode.";
                 return;
             }
-            if (!save(selection,LogPath.Text?.Trim() ?? ""))
+            if (!save(selection,LogPath.Text?.Trim() ?? "",ForecastSetup.IsVisible ? CalculateHere.IsChecked : null))
             {
                 Problem.Text = "Cannot save station settings. Check file permissions.";
                 return;

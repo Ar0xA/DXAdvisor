@@ -81,8 +81,15 @@
           <StackPanel Grid.Column="3" Spacing="5" VerticalAlignment="Center">
             <TextBlock Name="Weather" HorizontalAlignment="Right" FontWeight="SemiBold"/>
             <TextBlock Text="Last 30 min   /   UTC" Foreground="#215D53" HorizontalAlignment="Right"/>
-            <Button Name="HfOutlook" Content="HF outlook  ▾" HorizontalAlignment="Right"
-                    Foreground="#08493F" Background="#F4FFFB" FontWeight="SemiBold" Padding="10,4"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+              <Button Name="HfOutlook" Content="HF outlook  ▾"
+                      Foreground="#08493F" Background="#F4FFFB" FontWeight="SemiBold" Padding="9,4"/>
+              <Button Name="OpenForecast" Content="Forecast  ▾" IsVisible="False"
+                      AutomationProperties.Name="Check forecast for a destination"
+                      Foreground="#08493F" Background="#F4FFFB" FontWeight="SemiBold" Padding="9,4"/>
+            </StackPanel>
+            <TextBlock Name="PathSummary" IsVisible="False" FontSize="12" FontWeight="SemiBold"
+                       Foreground="#08493F" HorizontalAlignment="Right"/>
           </StackPanel>
         </Grid>
       </Border>

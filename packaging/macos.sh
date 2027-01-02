@@ -10,7 +10,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
 cp package/DXAdvisor "$bin"
 chmod +x "$bin"
 test "$(lipo "$bin" -archs)" = arm64
-cp LICENSE readme.md "$app/Contents/Resources/"
+cp LICENSE readme.md package/VOA-LICENSE.txt "$app/Contents/Resources/"
 version=$(dotnet msbuild DXAdvisor.csproj -getProperty:Version)
 number=${version%%-*}
 cat > "$plist" <<PLIST

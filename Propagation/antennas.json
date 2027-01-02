@@ -1,0 +1,5 @@
+{
+  "default/isotrope": "ISOTROPE\n 2     2 parameters\n  0.00  [ 1] Max Gain dBi..:\n   0    [ 2] Antenna Type..:\n",
+  "samples/sample.22": "VM/.25          :Sample type 22 ITSA-1 Vertical Monopole\n 7     7 parameters\n  0.00  [ 1] Max Gain dBi..:\n  22    [ 2] Antenna Type..:\n   4    [ 3] Dielectric....:\n.00100  [ 4] Conductivity..:\n10.000  [ 5] Operating Freq:\n  -.25  [ 6] Antenna Height:\n   0.0  [ 7] Gain ab dipole:\n",
+  "samples/sample.23": "HD/.5/.25       :Sample type 23 ITSA-1 Horizontal Dipole\n 8     8 parameters\n  0.00  [ 1] Max Gain dBi..:\n  23    [ 2] Antenna Type..:\n   4    [ 3] Dielectric....:\n.00100  [ 4] Conductivity..:\n10.000  [ 5] Operating Freq:\n  -.50  [ 6] Antenna Length:\n  -.25  [ 7] Antenna Height:\n   0.0  [ 8] Gain ab dipole:\n"
+}
