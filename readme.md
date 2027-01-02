@@ -88,7 +88,7 @@ Under **Options → Notifications**, choose which matches appear in Spot alerts 
 
 Choose a notification style under **Options → Pop-ups**. **Test pop-up** previews your choice before saving. Maximum spot age, repeat interval and quiet hours apply to both styles.
 
-- **DX Advisor** (default) lets you choose position and duration (3–60 seconds). The default is 10 seconds at the bottom right. Clicks pass through to your active window. If passive desktop windows are unavailable, alerts appear inside DX Advisor.
+- **DX Advisor** (default) lets you choose position and duration (3–60 seconds). The default is 10 seconds at the bottom right. Use the **×** in the top-right corner to dismiss an alert early. Other clicks pass through to your active window. Dismissing an alert keeps its repeat interval and allows the next queued alert to appear. If passive desktop windows are unavailable, alerts appear inside DX Advisor.
 - **System notifications** uses the Windows notification area or the Linux desktop notification service. Your system controls placement, duration and Do Not Disturb. If delivery fails, DX Advisor uses its own pop-up with your saved position and duration.
 
 Under **Options → Filters**, **My own grid** uses the receiver’s four-character square. **Nearby** uses a radius around your locator. Both accept your own decodes. **Options → Distances** sets thresholds per band in kilometres or miles. Use `0` to disable a band’s distance trigger.

@@ -194,8 +194,7 @@
         <Button Grid.Column="2" Classes="primary" Name="OpenUpdate" Content="Update now" ToolTip.Tip="Open the GitHub release page in your browser"/>
       </Grid>
     </Border>
-    <Border Grid.RowSpan="3" Name="InlineToast" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-            IsHitTestVisible="False" IsVisible="False" MinWidth="260" MaxWidth="380" Margin="16" Background="White"
-            BorderBrush="#006158" BorderThickness="2" CornerRadius="8"/>
+    <Grid Name="InlineToast" Grid.RowSpan="3" IsVisible="False" ZIndex="2"
+          MinWidth="260" MaxWidth="380" Margin="16"/>
   </Grid>
 </Window>

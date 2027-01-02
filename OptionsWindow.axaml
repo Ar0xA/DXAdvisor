@@ -243,9 +243,8 @@
         </ScrollViewer>
       </TabItem>
     </TabControl>
-    <Border Name="PreviewFallback" Grid.RowSpan="3" IsHitTestVisible="False" IsVisible="False"
-            ZIndex="2" MinWidth="260" MaxWidth="380" Margin="16" Background="White"
-            BorderBrush="#006158" BorderThickness="2" CornerRadius="8"/>
+    <Grid Name="PreviewFallback" Grid.RowSpan="3" IsVisible="False" ZIndex="2"
+          MinWidth="260" MaxWidth="380" Margin="16"/>
     <Border Grid.Row="2" Padding="22,12" Background="White">
       <Grid ColumnDefinitions="*,Auto,Auto">
         <TextBlock Name="Problem" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#9E3216"/>

@@ -14,6 +14,7 @@ The Mac preview is ad-hoc signed without Apple notarization. macOS may block fir
 
 ## Try it
 
+- Close a DX Advisor pop-up with the **×**. The rest of the alert stays click-through. System notifications keep their usual controls.
 - Choose **Why this band?** to see what drove the recommendation. Select any active band for its score breakdown and up to an hour of history. **Limited data** flags gaps in the evidence behind the overall recommendation.
 - Open **Options → Scoring** to try DX hunter, Activity, My station or Regional. Choose Custom to adjust six weights. **Restore scoring defaults** returns to Balanced and includes personal transmissions again. Save to apply or cancel to undo.
 - Choose **Exclude my transmissions** to remove reports of your signal from Band activity while keeping local decodes, alerts and Heard me.
