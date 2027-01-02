@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         ["5m","80m","40m","20m","15m","10m","6m","2m","70cm"],["FT8","FT4","CW"],["4U1UN"],4000,true);
     readonly Feeds feeds = new(pskState:Path.ChangeExtension(FileName,"psk-next"));
     LiveWatch? live;
+    LocalDecodes? udp;
     string[] subscriptions = [];
     int generation;
     CancellationTokenSource monitoring = new();
@@ -58,6 +59,8 @@ public partial class MainWindow : Window
         Title = "DX Advisor "+Updates.Installed;
         Alerts.ItemTemplate = new FuncDataTemplate<AlertRow>((item,_) =>
             item == null ? null : ReportRow(item.Report,item.Minutes));
+        SizeChanged += (_,_)=>whyMenu.Hide();
+        WhyBand.Click += (_,_)=>ShowRecommendation();
         SetupOutlook();
         SetupCards();
         SetupWindowPlacement();
@@ -126,7 +129,7 @@ public partial class MainWindow : Window
             UpdateStatus.Text = "Open this page in your browser: "+page;
         };
         updateTimer.Tick += async (_,_) => await CheckUpdates();
-        Closed += (_,_) => { closed=true; monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); partialResults.Stop(); popup.Dismiss(); };
+        Closed += (_,_) => { closed=true; udp?.Dispose(); monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); partialResults.Stop(); popup.Dismiss(); };
         Opened += async (_,_) =>
         {
             var config = SettingsStore.Load(FileName,Example,out var recovered);
@@ -228,6 +231,7 @@ public partial class MainWindow : Window
     void ApplyMonitoringOptions()
     {
         if (current == null) return;
+        if (current.Options.Scoring!=saved.Options.Scoring) history.Clear();
         if (current.Station.Demo)
         {
             current = current with { Options=saved.Options };
@@ -277,6 +281,10 @@ public partial class MainWindow : Window
         AppLog.Current?.Write(settings.Station.Demo ? "Sample mode started" : "Monitoring started");
         monitoring.Cancel();
         monitoring = new();
+        udp?.Dispose();
+        udp=!settings.Station.Demo && settings.Options.Sources.Udp ? new(settings.Options.Sources.UdpPort) : null;
+        whyMenu.Hide();
+        history.Clear();
         nextOutlook = default;
         popup.Dismiss();
         // Keep live history and the calendar when editing targets. Rebuild grid topics even if calls did not change.
@@ -374,7 +382,7 @@ public partial class MainWindow : Window
                 return;
             }
             var session = live;
-            var reports = cached;
+            var reports = udp==null ? cached : [udp.Snapshot(),..cached];
             var (data,rows,eligible,health) = await Task.Run(() =>
             {
                 var input = session == null ? reports : [session.Snapshot(), ..reports];
@@ -580,11 +588,11 @@ public partial class MainWindow : Window
 
             Overall scores combine modes, counting each remote call once per group per band. Mode cells count distinct regional and personal calls. Colours compare each mode with its own busiest band. Hover over a cell for sources and the latest report. Rank by a mode to sort by its call count, or by DX distance for the farthest known path. Hover over the score for the breakdown.
 
-            Regional calls contribute up to 35 points on a square-root scale relative to the busiest selected band. DX reach adds up to 25 using the number and share of distant calls plus the 90th percentile distance. DX starts at 1,500 km on HF or 300 km at 50 MHz and above, independent of your alert settings. Geographic spread adds up to 15 for continents, Maidenhead fields and directions. Personal non-beacon reports and the 15-minute trend each add up to 10 points. WSPR contributes up to 5 points. Report weight halves every 12 minutes. Kp ≥ 5 reduces HF scores by 10%. WSPR alone shows beacon propagation. CW and voice need reports in those modes.
+            With Balanced scoring, regional calls contribute up to 35 points on a square-root scale relative to the busiest selected band. DX reach adds up to 25 using the number and share of distant calls plus the 90th percentile distance. DX starts at 1,500 km on HF or 300 km at 50 MHz and above, independent of your alert settings. Geographic spread adds up to 15 for continents, Maidenhead fields and directions. Personal non-beacon reports and the 15-minute trend each add up to 10 points. WSPR contributes up to 5 points. Report weight halves every 12 minutes. Kp ≥ 5 reduces HF scores by 10%. WSPR alone shows beacon propagation. CW and voice need reports in those modes.
 
             PSK Reporter by Philip Gladstone provides snapshot data. DX Advisor sends at most one history query every five minutes, shared by your grid and station. When live reception is unavailable, exact calls share one additional turn in the rotation. Tom Fanning M0LTE provides the live PSK Reporter stream. WSPR reports from PSK Reporter count even when WSPR.live is offline. Reverse Beacon Network via Carrier Wave checks your call on HF and 6m every three minutes. Planetary Kp uses NOAA SWPC, with a one-minute estimate and W5MMW snapshot as backups. HF outlook uses W5MMW with HamQSL by N0NBH as a backup. WSJT-X contributes local decodes. Report coverage depends on participating stations.
 
-            DX Cluster reports come from G7VRD. Missing receiver grids can be matched to recent PSK Reporter receivers. A missing mode requires a mode in the comment or a matching POTA frequency.
+            DX Cluster reports come from G7VRD. Optional HamQTH cluster and RBN samples use callbook and skimmer locations. Missing receiver grids can be matched to recent PSK Reporter receivers. A missing mode requires a mode in the comment or a matching POTA frequency.
 
             POTA lists active parks. Reception reports matching the activator, band and mode are tagged with the park reference. A POTA listing alone does not establish a receiver location or affect band scores.
 
@@ -639,11 +647,11 @@ public partial class MainWindow : Window
             var disabled = new List<string>();
             if (!sources.Live) disabled.Add("PSK live");
             if (!sources.Psk) disabled.Add("PSK snapshots");
-            if (!sources.Cluster) disabled.Add("DX Cluster");
+            if (!sources.Cluster) disabled.Add("G7VRD");
             if (!sources.Pota) disabled.Add("POTA");
             if (!sources.Calendar) disabled.Add("DXpeditions");
-            if (!sources.Rbn) disabled.Add("RBN");
-            if (!sources.Log) disabled.Add("WSJT-X");
+            if (!sources.Rbn) disabled.Add("Carrier Wave RBN");
+            if (!sources.Log) disabled.Add("WSJT-X log");
             if (!sources.Wspr) disabled.Add("WSPR.live");
             if (!sources.Noaa) disabled.Add("Planetary Kp");
             if (disabled.Count > 0)

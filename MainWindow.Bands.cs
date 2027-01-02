@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Automation;
 using Avalonia.Media;
 
 namespace DXAdvisor;
@@ -28,7 +30,15 @@ public partial class MainWindow
         ReceiverScopeLabel.Text = $" [{label}]";
         ToolTip.SetTip(BandHeading,$"Who heard the station? {scope}\nChange under Options → Filters.\nBand scores use regional and personal reports.");
         bandRanks = data.Ranking.ToArray();
-        var area = health.Where(f => f.Name is "PSK grid" or "PSK live" or "WSPR").ToArray();
+        rankedAt=data.Now;
+        history.Record(rankedAt,bandRanks);
+        partialHistory=data.Sources.Any(f=>f.Incomplete);
+        var area = health.Where(f => f.Name is "PSK grid" or "PSK live" or "WSPR" or "RBN sample"
+            or "HamQTH RBN" or "HamQTH Cluster" or "DX Cluster").ToArray();
+        regionalOutage=area.Any(f=>f.Warning && (f.Name is "PSK grid" or "PSK live" ||
+            f.Name=="WSPR" && station.Modes.Contains("WSPR") ||
+            f.Name.Contains("RBN") && station.Modes.Contains("CW") ||
+            f.Name.Contains("Cluster") && station.Modes.Contains("SSB")));
         checkingRegion = area.Any(f => f.State is "Checking" or "Connecting");
         emptyBandLabel = area.Length == 0 ? "REGIONAL FEEDS OFF" :
             checkingRegion ? "CHECKING REGIONAL FEEDS" :
@@ -48,16 +58,17 @@ public partial class MainWindow
     string ScoreDetails(BandRank rank)
     {
         var b = rank.Breakdown;
+        var weights=saved.Options.Scoring.Effective().Points();
         var unit = saved.Options.Unit;
         var trend = b.Change == BandTrend.Unknown ? "insufficient history" : b.Change.ToString();
         var penalty = b.Disturbed ? " · Kp adjustment −10%" : "";
         return $"{rank.Band} · Overall {rank.Score:0.0}/100{penalty}\n"+
-            $"Regional activity   {b.Activity:0.0}/{BandScore.ActivityLimit} · {rank.Nearby} unique calls\n"+
-            $"DX reach   {b.Reach:0.0}/25 · {b.DxCalls} DX of {b.Located} located calls\n"+
-            $"Spread   {b.Diversity:0.0}/15 · Continents: {b.Continents} · Fields: {b.Fields} · Sectors: {b.Directions}\n"+
-            $"Personal   {b.Personal:0.0}/10 · Calls: {rank.Personal}\n"+
-            $"WSPR   {b.Beacons:0.0}/{BandScore.BeaconLimit} · Beacon calls: {rank.Beacons}\n"+
-            $"Trend   {b.Trend:0.0}/10 · {trend} · {b.Previous} → {b.Recent} calls per 15 min\n"+
+            $"Regional activity   {b.Activity:0.0}/{weights[0]:0.#} · {rank.Nearby} unique calls\n"+
+            $"DX reach   {b.Reach:0.0}/{weights[1]:0.#} · {b.DxCalls} DX of {b.Located} located calls\n"+
+            $"Spread   {b.Diversity:0.0}/{weights[2]:0.#} · Continents: {b.Continents} · Fields: {b.Fields} · Sectors: {b.Directions}\n"+
+            $"Personal   {b.Personal:0.0}/{weights[3]:0.#} · Calls: {rank.Personal}\n"+
+            $"WSPR   {b.Beacons:0.0}/{weights[4]:0.#} · Beacon calls: {rank.Beacons}\n"+
+            $"Trend   {b.Trend:0.0}/{weights[5]:0.#} · {trend} · {b.Previous} → {b.Recent} calls per 15 min\n"+
             $"Reach (90th): {unit.Format(b.ReachKm)} · Farthest: {unit.Format(rank.Far)}\nLatest report: {rank.Last:HH:mm} UTC";
     }
 
@@ -94,6 +105,19 @@ public partial class MainWindow
             Reason.Text = checkingRegion ? "Waiting for regional reports…" : "No qualifying paths in the last 30 minutes.";
         }
 
+        leader=active ? first : null;
+        WhyBand.IsVisible=active;
+        var scoring=saved.Options.Scoring;
+        if (active && overall && first!=null)
+        {
+            var caution=Recommendation.Caution(first,rankedAt,partialHistory,regionalOutage);
+            if (caution!="") Lead.Text="LIMITED DATA";
+            ToolTip.SetTip(Lead,caution=="" ? null : caution);
+            if (scoring.Profile!=ScoreProfile.Balanced) Lead.Text+="  ·  "+Scoring.Label(scoring.Profile).ToUpperInvariant();
+        }
+        else ToolTip.SetTip(Lead,null);
+        if (scoring.ExcludeTx && active) Lead.Text+="  ·  TX EXCLUDED";
+        Lead.TextWrapping=TextWrapping.Wrap;
         ToolTip.SetTip(Best,active && first != null ? ScoreDetails(first) : null);
         var peaks = modeColumns.ToDictionary(m => m,m => ranks.Select(r => r.Calls(m)).DefaultIfEmpty().Max());
         var columnWidths = modeColumns.Select(m => m.Length > 4 ? 60 : 44).ToArray();
@@ -130,6 +154,20 @@ public partial class MainWindow
             TextBlock? score = null;
             var row = new Grid { ColumnDefinitions=new(widths), Height=35, Background=Brushes.Transparent };
             row.ColumnDefinitions[1].MinWidth = 78;
+            if (rank.Last!=null)
+            {
+                var band=rank.Band;
+                row.Focusable=true;
+                row.Cursor=new Cursor(StandardCursorType.Hand);
+                AutomationProperties.SetName(row,band+" · open band details");
+                row.Tapped += (_,_)=>ShowRecommendation(band);
+                row.KeyDown += (_,e)=>
+                {
+                    if (e.Key is not (Key.Enter or Key.Space)) return;
+                    e.Handled=true;
+                    ShowRecommendation(band);
+                };
+            }
             row.Children.Add(Label(rank.Band,0,true,top ? "#007462" : "#233D4C"));
             if (distance)
                 row.Children.Add(Label(rank.Far == null ? "—" : saved.Options.Unit.Format(rank.Far),1,top));

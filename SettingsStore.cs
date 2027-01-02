@@ -26,6 +26,9 @@ static class SettingsStore
         // Repair invalid diagnostic choices without losing station settings.
         config = config with { Options=config.Options with
         {
+            Scoring=config.Options.Scoring?.Valid()==true ? config.Options.Scoring : new(),
+            Sources=config.Options.Sources.UdpPort is >=1024 and <=65535 ? config.Options.Sources :
+                config.Options.Sources with { Udp=false, UdpPort=2237 },
             Logging=Enum.IsDefined(config.Options.Logging) ? config.Options.Logging : LogLevel.Normal,
             LogMinutes=config.Options.LogMinutes is >= 1 and <= AppLog.MaxMinutes ? config.Options.LogMinutes : 60
         }};

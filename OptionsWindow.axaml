@@ -23,7 +23,7 @@
     <Style Selector="TabItem">
       <Setter Property="FontSize" Value="14"/>
       <Setter Property="Padding" Value="11,7"/>
-      <Setter Property="MinHeight" Value="40"/>
+      <Setter Property="MinHeight" Value="36"/>
     </Style>
     <Style Selector="ToggleSwitch">
       <Setter Property="MinWidth" Value="0"/>
@@ -150,7 +150,7 @@
           </StackPanel>
         </ScrollViewer>
       </TabItem>
-      <TabItem Header="Sources">
+      <TabItem Header="Sources" Name="SourcesTab">
         <ScrollViewer>
           <StackPanel Margin="6,12,24,12" Spacing="5">
             <TextBlock Classes="title" Text="Spot networks"/>
@@ -160,11 +160,21 @@
             <ToggleSwitch Name="Rbn" Content="Reverse Beacon Network · my call and a sample of 500 recent spots"/>
             <ToggleSwitch Name="PotaSource" Content="Parks on the Air (POTA) · spots, schedule and CQ POTA detection"/>
             <ToggleSwitch Name="Cluster" Content="DX Cluster · G7VRD reports and park references"/>
+            <ToggleSwitch Name="HamCluster" Content="HamQTH · additional DX Cluster reports"/>
+            <ToggleSwitch Name="HamRbn" Content="HamQTH · additional RBN reports"/>
+            <TextBlock Classes="help" Text="Optional global samples every two minutes. No station details sent. Callbook locations may be approximate."/>
             <ToggleSwitch Name="Calendar" Content="HamDXMap · identify current DXpeditions"/>
             <TextBlock Classes="title" Text="Conditions and local data" Margin="0,10,0,0"/>
             <ToggleSwitch Name="Noaa" Content="Planetary Kp · NOAA SWPC with W5MMW backup"/>
             <TextBlock Classes="help" Text="Planetary Kp also enables HF outlook on demand. W5MMW and its HF backup HamQSL receive no callsign or grid."/>
             <ToggleSwitch Name="Log" Content="WSJT-X · read local ALL.TXT"/>
+            <ToggleSwitch Name="Udp" Content="WSJT-X · receive local UDP decodes"/>
+            <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding #Udp.IsChecked}">
+              <TextBlock Classes="field" Text="127.0.0.1 · port"/>
+              <TextBox Name="UdpPort" Width="92" MaxLength="5" AutomationProperties.Name="UDP port"/>
+              <Button Name="ResetPort" Content="Restore port 2237"/>
+            </StackPanel>
+            <TextBlock Classes="help" Text="Set the WSJT-X UDP server to 127.0.0.1 and the same port. Use a free port if another logger is listening."/>
             <TextBlock Classes="help" Text="WSJT-X reads your local file. PSK Reporter gets your grid and selected calls. WSPR.live gets your grid. RBN via Carrier Wave gets your station call. WSPR spots can also arrive from PSK Reporter." Margin="0,10,0,0"/>
             <TextBlock Classes="title" Text="Network" Margin="0,10,0,0"/>
             <ToggleSwitch Name="PublicDns" Content="Use public DNS if the system lookup fails"/>
@@ -184,6 +194,24 @@
           <ScrollViewer Grid.Row="2"><StackPanel Name="CalendarEntries" Margin="0,0,34,0" Spacing="8"/></ScrollViewer>
           <TextBlock Grid.Row="3" Classes="help" Text="Calendar by HamDXMap · refreshed daily. DX Advisor also recognizes US 1×1 special-event calls from incoming reports." Margin="0,10,0,0"/>
         </Grid>
+      </TabItem>
+      <TabItem Header="Scoring" Name="ScoringTab">
+        <ScrollViewer>
+          <StackPanel Margin="10,10,24,12" Spacing="9">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="title" Text="Band scoring" VerticalAlignment="Center"/>
+              <Button Grid.Column="1" Name="ResetScoring" Content="Restore scoring defaults"/>
+            </Grid>
+            <Grid ColumnDefinitions="190,*" ColumnSpacing="20">
+              <ComboBox Name="Profile" HorizontalAlignment="Stretch" AutomationProperties.Name="Scoring profile"/>
+              <ToggleSwitch Grid.Column="1" Name="ExcludeTx" Content="Exclude my transmissions"/>
+            </Grid>
+            <TextBlock Name="ProfileHelp" Classes="help"/>
+            <StackPanel Name="WeightEditor" Spacing="1"/>
+            <TextBlock Classes="help" Text="Only Band activity changes. Local decodes, alerts and Heard me stay visible."/>
+            <TextBlock Name="ScoringNotice" Classes="help"/>
+          </StackPanel>
+        </ScrollViewer>
       </TabItem>
       <TabItem Header="Appearance">
         <StackPanel Margin="10,18" Spacing="12">
@@ -209,6 +237,7 @@
             </Grid>
             <TextBlock Classes="help" Text="Normal records app events and failures. Debug adds source results and timings. Trace also records requests and scan activity."/>
             <TextBlock Classes="help" Text="One rolling file keeps the last 60 minutes by default. Choose 1 to 10,080 minutes (7 days). Saving a shorter window removes older entries."/>
+            <Button Name="ResetLogs" Content="Restore logging defaults"/>
             <Button Name="OpenLogs" Content="Open log folder"/>
           </StackPanel>
         </ScrollViewer>

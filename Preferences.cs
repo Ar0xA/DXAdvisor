@@ -2,7 +2,8 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 
 record Sources(bool Live = true, bool Psk = true, bool Wspr = true, bool Noaa = true,
-    bool Rbn = true, bool Log = true, bool Calendar = true, bool Pota = true, bool Cluster = true, bool PublicDns = false);
+    bool Rbn = true, bool Log = true, bool Calendar = true, bool Pota = true, bool Cluster = true, bool PublicDns = false,
+    bool HamCluster = false, bool HamRbn = false, bool Udp = false, int UdpPort = 2237);
 
 enum ReceiverScope { Anywhere, MyGrid, Nearby }
 enum PopupPosition { TopLeft, TopRight, BottomLeft, BottomRight, Center }
@@ -107,6 +108,7 @@ static class DistanceUnits
 
 record Preferences
 {
+    public Scoring Scoring { get; init; } = new();
     public LogLevel Logging { get; init; }
     public int LogMinutes { get; init; } = 60;
     public Sources Sources { get; init; } = new();
@@ -196,7 +198,7 @@ sealed class Interests
         Options = options;
         schedule = feeds.Where(f => f.Schedule != null && (f.LastSuccess ?? f.Checked) >= now.AddHours(-1))
             .SelectMany(f => f.Schedule!).Where(a => a.Start <= now && now < a.End).ToLookup(a => a.Call);
-        foreach (var spot in feeds.Where(f => f.Name is "POTA" or "DX Cluster").SelectMany(f => f.Spots)
+        foreach (var spot in feeds.Where(f => f.Name is "POTA" or "DX Cluster" or "HamQTH Cluster").SelectMany(f => f.Spots)
             .Where(p => p.Park != null && p.Recent(now)).OrderBy(p => p.Source == "POTA").ThenBy(p => p.Time))
         {
             foreach (var (band,range) in Radio.Bands)

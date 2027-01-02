@@ -112,6 +112,8 @@ record Health(string Name,string State,bool Warning,bool Usable,DateTimeOffset C
         Pending(sources.Rbn,"RBN sample");
         Pending(sources.Rbn && station.Call!="","RBN station");
         Pending(sources.Cluster,"DX Cluster");
+        Pending(sources.HamCluster,"HamQTH Cluster");
+        Pending(sources.HamRbn,"HamQTH RBN");
         Pending(sources.Pota,"POTA");
         Pending(sources.Pota,"POTA schedule");
         Pending(sources.Calendar,"HamDXMap");

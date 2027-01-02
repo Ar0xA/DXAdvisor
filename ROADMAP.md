@@ -1,6 +1,6 @@
 # DX Advisor desktop release plan
 
-**Current release** · [0.6.1b](https://github.com/Ar0xA/DXAdvisor/releases/tag/0.6.1b) · 2 January 2027
+**Desktop beta** · [0.7b](https://github.com/Ar0xA/DXAdvisor/releases/tag/0.7b) · 2 January 2027
 
 **Next milestone** · 1.0.0-rc1, after the field checks below
 
@@ -10,8 +10,20 @@ The goal for 1.0.0 is a full day of unattended monitoring. An operator should be
 | --- | --- | --- |
 | 0.5b | Released | Lighter background monitoring, improved alerts and clearer source status |
 | 0.6.1b | Released | HF outlook, rolling logs, Apple Silicon preview and an updater that recognizes release candidates |
+| 0.7b | Combined beta | Scoring profiles, recommendation details, local decodes and additional spot sources |
 | 1.0.0-rc1 | Field checks pending | Freeze features and start a public trial on Windows x64, Linux x64 and macOS arm64 |
 | 1.0.0 | Planned | Publish after at least five days of field use on the final candidate and resolution of all blockers |
+
+## 0.7b · Scoring and reporting sources
+
+This beta combines the proposed 0.7b and 0.8b milestones. The next planned build is 1.0.0-rc1 once field checks pass.
+
+- [x] Keep Balanced as the upgrade default. Add four alternative profiles, six custom weights, a transmission filter and a scoring reset that leaves other settings alone.
+- [x] Show the reason behind a recommendation, limited coverage, latest evidence and one hour of sampled scores on demand.
+- [x] Offer opt-in HamQTH cluster and RBN feeds and local WSJT-X UDP reception. Check both live HTTP responses and synthetic UDP messages.
+- [x] Exercise the revised UI in 100 simulated desktop scenarios. See the [review findings](docs/ui-review-0.7b.md) for limitations.
+- [ ] Compare the default and custom scores on a physical station. Verify reset, cancel, restart and an upgrade from 0.6.1b. Confirm that excluding transmissions keeps local reception and alerts intact.
+- [ ] Test WSJT-X with a real radio, a busy port and simultaneous file logging. Compare the extra feeds with the primary sources during an outage.
 
 ## Verified in 0.6.1b
 
@@ -46,7 +58,7 @@ The goal for 1.0.0 is a full day of unattended monitoring. An operator should be
 - [ ] Review the dashboard, station editor and Options at minimum size and 100%, 125%, 150%, 175% and 200% scaling. Check tab order, keyboard use, clipping, scrollbars, contrast and whether status is understandable without colour.
 - [ ] Pin the HF outlook, resize across 1000 logical pixels and restart. Check source and UTC time, six-hour expiry and recovery after network loss. Confirm ratings never change band scores.
 - [ ] Verify Normal logging keeps one rolling hour by default during an unattended run. Change the retention period and level, reopen the app and check that older entries expire.
-- [ ] Check the published 0.5b → 0.6.1b update notice. Test 0.6.1b → 1.0.0-rc1 → 1.0.0 with fixtures before publication and verify each live notice when its release becomes available. Older beta users should install 0.6.1b to receive RC notices.
+- [ ] Check the published 0.5b → 0.6.1b update notice. Test 0.6.1b → 0.7b → 1.0.0-rc1 → 1.0.0 with fixtures before publication and verify each live notice when its release becomes available. Older beta users should install 0.7b to receive RC notices.
 
 **Ready for RC1** when the checks above pass, each platform’s results are recorded and no known blocker remains. Blockers include lost settings, incorrect monitoring, crashes, unbounded resource growth, stale station results, repeated missing or duplicate alerts and inaccessible primary controls.
 
@@ -68,7 +80,7 @@ The goal for 1.0.0 is a full day of unattended monitoring. An operator should be
 
 ## After 1.0.0 · Ideas for evaluation
 
-Defer new sources, scoring changes and additional alert categories unless they fix a demonstrated defect. One open question is whether **Exclude my transmissions** would help operators compare bands. Test an optional Band Activity filter that keeps stations heard locally and leaves alerts unchanged. The current default includes personal reports.
+Evaluate JTDX compatibility using real logs and UDP samples. Explore optional logbook history (ADIF, N1MM+ or Log4OM) separately from recent propagation evidence. Consider ionosonde measurements only if they improve a band choice without crowding the dashboard. Review additional RBN access with the provider before adding any direct connection.
 
 ## Checklist for every release
 

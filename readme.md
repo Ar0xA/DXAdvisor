@@ -1,4 +1,4 @@
-# DX Advisor 0.6.1b
+# DX Advisor 0.7b
 
 See the [release plan](https://github.com/Ar0xA/DXAdvisor/blob/main/ROADMAP.md) for milestones and verification criteria.
 
@@ -24,7 +24,19 @@ Select **HF outlook** under Kp for global day and night estimates from [W5MMW](h
 
 Each mode column counts distinct calls from regional and personal reports. Hover over a cell for sources, frequency and the latest station pair. Colours compare only within that mode: green requires at least five calls and 70% of the busiest band’s count, yellow requires two and 35%, orange means limited activity, and a dash means no evidence. Turning off WSPR in **Station & Bands** hides it from the mode columns, banner and **Rank by** menu. Beacon data still contributes to the overall score and its tooltip.
 
-### Overall score
+Choose **Why this band?** for the main reason, receiver count and latest report time. Select a band with reports to inspect it directly. Expand **Overall score** for the full breakdown. After two minutes with samples, the graph shows up to one hour of overall scores in memory. Gaps include time spent minimized. Changing station or scoring settings starts a new history.
+
+**Limited data** on an overall recommendation means reports are ageing, live history is incomplete, a relevant feed has failed, fewer than two receivers reported the band, or the reach estimate uses fewer than five located calls. Open the explanation for the reason. The warning does not change the score.
+
+### Choose a scoring profile
+
+In **Options → Scoring**, **Balanced** keeps the original weights. **DX hunter** favours reach and geographic spread. **Activity** favours busy and rising bands. **My station** emphasizes personal reports. **Regional** uses regional activity and trend only. **Custom** lets you adjust the six weights. DX Advisor converts them to shares of 100%. At least one weight must be positive.
+
+**Exclude my transmissions** ignores reports of your station transmitting when computing Band activity, including mode counts and distances. Your own received decodes, **Heard me** list and alerts stay available. Set your callsign in **Station & Bands** for this filter to work.
+
+**Restore scoring defaults** selects Balanced, restores all six custom weights and turns off the exclusion. Choose **Save options** to apply or **Cancel** to discard. Your station, watchlist, distance thresholds and notification rules stay unchanged.
+
+### Balanced score
 
 Hover over a score or the banner for the six components. One call can appear in several mode cells, but it contributes only once per scoring group on a band. The newest report per call gets a weight that halves every 12 minutes. Global-only reports and modes inferred from a POTA frequency are excluded. These are relative indicators, not predictions.
 
@@ -122,30 +134,40 @@ Live monitoring uses a single MQTT connection. Changes to the watchlist, receive
 | [Parks on the Air](https://pota.app/) | 1 minute for spots, 15 minutes for schedules | No station details sent |
 | [G7VRD DX Cluster](https://api.g7vrd.co.uk/spots/recent) | 2 minutes | Last 30 minutes of cluster reports; no station details sent |
 | [DXpeditions](https://hamdxmap.com/en/expeditions/calendar) | Daily | Matches the calendar’s suggested sync period |
+| [HamQTH](https://www.hamqth.com/developers) DX Cluster and RBN | 2 minutes each when enabled | Global samples without sending a callsign or locator |
+| WSJT-X UDP | Incoming messages when enabled | Localhost only, evaluated on the next dashboard refresh |
 | Local WSJT-X log | 1 minute | Reads the end of the file locally |
+
+**Optional sources** are off by default. HamQTH supplies additional cluster and RBN reports. The same transmission may be seen by several services. Scores count distinct calls within each group. RBN groups use the newest signal time. Skimmer and callbook locations can be approximate. Country-only estimates are ignored.
+
+To receive [WSJT-X UDP](https://github.com/saitohirga/WSJT-X/blob/master/Network/NetworkMessage.hpp), enable **Options → Sources → WSJT-X · receive local UDP decodes**. In WSJT-X set the UDP server to `127.0.0.1` and the same port (default `2237`). Choose a free port if another application uses it. DX Advisor listens for Status and fresh Decode messages, ignores replayed, low-confidence and off-air decodes, and sends no commands. You can keep the file reader enabled. Identical reports merge.
 
 The app checks for due work at least once a minute during normal monitoring, waking earlier for shorter feed deadlines. Source status shows **Checking** while waiting for the first response. WSPR and RBN skip malformed records in otherwise usable responses. For HTTP feeds, failed DNS lookups schedule DNS-only checks after 30 seconds, 1 minute, 2 minutes and then every 5 minutes. Connection failures use the same backoff, except that PSK history and WSPR keep a five-minute minimum after an ambiguous send. After DNS recovers, the next eligible request resumes normal polling. Timeouts retain the existing retry interval. Repeated HTTP 5xx errors double the retry interval up to an hour. HTTP 429 and longer server retry deadlines take precedence. **Check sources** displays retry countdowns during monitoring. A server may extend the wait using its cache policy or retry headers. **Check sources** shows the next planned check in UTC. During an outage, reports keep their original timestamps. Band scores and alerts exclude spots older than 30 minutes. Kp expires after 6 hours and calendar matching pauses after 36 hours without a successful refresh.
 
 ## Screenshots
 
-DX Advisor 0.6.1b in sample mode with the HF outlook pinned beside Kp.
+DX Advisor 0.7b in sample mode with the HF outlook pinned beside Kp.
 
-![Dashboard showing day and night HF ratings, band activity led by 20m, and recent spot alerts](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.6.1b/dashboard.png)
+![Dashboard showing day and night HF ratings, band activity led by 20m, and recent spot alerts](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.7b/dashboard.png)
 
 <details>
-<summary>Station &amp; Bands, notifications and logging</summary>
+<summary>Station &amp; Bands, scoring, notifications and logging</summary>
 
 ### Station & Bands
 
-![Grid square, callsign, band and mode selection, and the optional WSJT-X log path](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.6.1b/station.png)
+![Grid square, callsign, band and mode selection, and the optional WSJT-X log path](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.7b/station.png)
+
+### Scoring
+
+![Balanced profile, transmission filter and Restore scoring defaults](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.7b/scoring.png)
 
 ### Notifications
 
-![Separate controls for spot alerts and desktop pop-ups by alert type](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.6.1b/options.png)
+![Separate controls for spot alerts and desktop pop-ups by alert type](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.7b/options.png)
 
 ### Logging
 
-![Diagnostic logging set to Normal with the default 60-minute retention](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.6.1b/logging.png)
+![Diagnostic logging set to Normal with the default 60-minute retention](https://raw.githubusercontent.com/Ar0xA/DXAdvisor/main/docs/screenshots/0.7b/logging.png)
 
 </details>
 

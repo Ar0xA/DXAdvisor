@@ -15,6 +15,7 @@ record ModeActivity(int Calls,int Personal,DateTimeOffset Last,string Evidence)
 record BandRank(string Band, BandScore Breakdown, int Nearby, int Beacons, int Personal, int? Far,
     DateTimeOffset? Last, Dictionary<string,ModeActivity> Modes)
 {
+    public int Reporters { get; init; }
     public double Score => Breakdown.Total;
     public const string Overall = "Overall", Distance = "DX distance";
     public int Calls(string mode) => Modes.GetValueOrDefault(mode)?.Calls ?? 0;
@@ -86,7 +87,7 @@ record PathReport(Spot Spot, string Band, string Station, string Direction, int?
         get
         {
             if (Spot.Source == "POTA") return "POTA listing · receiver unknown";
-            if (Spot.Source == "WSJT-X") return "Your WSJT-X log";
+            if (Spot.Source == "WSJT-X") return "Local WSJT-X decode";
             var receiver = Spot.Rx.Length == 0 ? "Unknown receiver" : Spot.Rx;
             var grid = Radio.Position(Spot.RxGrid) == null ? "grid unknown" : Spot.RxGrid;
             return $"RX {receiver} · {grid} · {Spot.Source}";
@@ -200,13 +201,13 @@ static class Radio
     static IEnumerable<Spot> ResolveCluster(List<Feed> feeds,DateTimeOffset now)
     {
         var reports = feeds.SelectMany(f => f.Spots).Where(p => p.Recent(now));
-        if (!feeds.Any(f => f.Name == "DX Cluster")) return reports;
+        if (!feeds.Any(f => f.Name is "DX Cluster" or "HamQTH Cluster")) return reports;
         var grids = reports.Where(p => p.Source == "PSK Reporter" && p.Rx != "" && p.RxGrid != "")
             .GroupBy(p => p.Rx).ToDictionary(g => g.Key,g => g.Select(p => p.RxGrid).Distinct().Take(2).ToArray());
         var listings = reports.Where(p => p.Source == "POTA").ToLookup(p => p.Tx);
         return reports.Select(p =>
         {
-            if (p.Source != "DX Cluster") return p;
+            if (p.Source is not ("DX Cluster" or "HamQTH Cluster")) return p;
             if (p.RxGrid == "" && grids.TryGetValue(p.Rx,out var locations) && locations.Length == 1 && Position(locations[0]) != null)
                 p = p with { RxGrid=locations[0] };
             if (p.Mode == "")
@@ -233,7 +234,11 @@ static class Radio
                 rows.Where(p => p.Direction is "I heard" or "Heard me").Select(p => p.Station).Distinct().Count(),latest.Time,detail);
         }
         return new(band,score,evidence.Nearby,evidence.Beacons,evidence.Personal,
-            reports.Max(p => p.Km),reports.FirstOrDefault()?.Spot.Time,modes);
+            reports.Max(p => p.Km),reports.FirstOrDefault()?.Spot.Time,modes)
+        {
+            Reporters=reports.Select(p=>p.Direction=="I heard" ? "Local" : p.Spot.Rx)
+                .Where(call=>call!="").Distinct().Count()
+        };
     }
 
     public static Scan Analyze(Selection s, List<Feed> feeds, DateTimeOffset now, Preferences? preferences = null, CancellationToken token=default, bool notificationsOnly=false)
@@ -274,13 +279,16 @@ static class Radio
             .OrderByDescending(p => p.Rare).ThenByDescending(p => p.Watch).ThenByDescending(p => p.Expedition).ToArray();
         if (notificationsOnly) return new Scan([],[],[],[],feeds,null,now) { Notifications=notifications };
         var kp = feeds.Select(f => f.CurrentKp(now)).FirstOrDefault(k => k.HasValue);
-        var byBand = paths.Where(p => p.Direction != "Global" && !p.Spot.InferredMode).ToLookup(p => p.Band);
+        var scoring = interests.Options.Scoring;
+        // Apply the transmission filter only to Band Activity. Keep personal lists and alerts intact.
+        var byBand = paths.Where(p => p.Direction != "Global" && !p.Spot.InferredMode &&
+            (!scoring.ExcludeTx || p.Direction!="Heard me")).ToLookup(p => p.Band);
         var evidence = s.Bands.Distinct().Select(b => new BandEvidence(b,byBand[b],now)).ToArray();
         var peak = evidence.Select(b => b.Activity).DefaultIfEmpty().Max();
         var completeWindow = feeds.Any(f => f.Name=="PSK live" && f.Status=="OK" &&
             f.CoverageStart <= now.AddMinutes(-30) && f.LastSuccess >= now.AddMinutes(-3));
         var truncated = feeds.Any(f => f.Name=="PSK live" && f.Incomplete);
-        var ranking = BandRank.Sort(evidence.Select(b => RankBand(b,b.Score(s.Grid,peak,kp,completeWindow,truncated))),BandRank.Overall);
+        var ranking = BandRank.Sort(evidence.Select(b => RankBand(b,scoring.Apply(b.Score(s.Grid,peak,kp,completeWindow,truncated)))),BandRank.Overall);
         var alerts = candidates.Select(interests.Options.SpotAlerts.Filter).OfType<PathReport>()
             .Where(p => p.Watch || p.Rare || p.SpecialEvent || p.Dx || p.VhfDistance ||
                 rules.AllowsReceiver(p,s.Grid) ||

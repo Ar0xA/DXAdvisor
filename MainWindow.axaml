@@ -71,7 +71,11 @@
             <TextBlock Name="ModeSummary" FontWeight="SemiBold" Foreground="#11695B" TextTrimming="CharacterEllipsis"/>
             <TextBlock Name="Reason" Foreground="#215D53" TextWrapping="Wrap"/>
           </StackPanel>
-          <Button Grid.Column="1" Name="EditWatch" Content="Watchlist…" VerticalAlignment="Center"/>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+            <Button Name="WhyBand" Content="Why this band?" IsVisible="False" FontSize="12" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" Padding="8,4" Background="#F4FFFB" Foreground="#08493F"/>
+            <Button Name="EditWatch" Content="Watchlist…" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
+          </StackPanel>
           <Border Name="InlineHf" Grid.Column="2" BorderBrush="#A1D8C8" BorderThickness="1,0,1,0"
                   IsVisible="False" Margin="0,-6" Padding="14,0" VerticalAlignment="Center"/>
           <StackPanel Grid.Column="3" Spacing="5" VerticalAlignment="Center">
@@ -125,7 +129,7 @@
                 </ScrollViewer>
               </Grid>
             </ScrollViewer>
-            <TextBlock Grid.Row="2" Text="Unique calls  ·  Δ 15 min trend  ·  Hover over score for details" Classes="label" FontSize="11" TextWrapping="Wrap"/>
+            <TextBlock Grid.Row="2" Text="Unique calls  ·  Δ 15 min trend  ·  Select a band for details" Classes="label" FontSize="11" TextWrapping="Wrap"/>
           </Grid>
         </Border>
         <Border Grid.Column="2" Name="AlertsPanel" Classes="card">

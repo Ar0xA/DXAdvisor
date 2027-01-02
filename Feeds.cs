@@ -74,6 +74,12 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             }
             if (enabled.Cluster)
                 Add(Fetch(token,"DX Cluster","https://api.g7vrd.co.uk/spots/recent?seconds=1800",2,ParseCluster));
+            if (enabled.HamCluster)
+                Add(Fetch(token,"HamQTH Cluster","https://www.hamqth.com/api/v2/spots?limit=200&include=locations",2,
+                    body=>ParseCluster(body,true)));
+            if (enabled.HamRbn)
+                Add(Fetch(token,"HamQTH RBN","https://www.hamqth.com/api/v2/rbn?maxAge=120&include=locations",2,
+                    body=>ParseHamRbn(body,time.GetUtcNow())));
             if (enabled.Calendar)
                 Add(Fetch(token,"HamDXMap","https://hamdxmap.com/en/expeditions/calendar.ics",1440,Expedition.Parse));
             if (enabled.Rbn)
@@ -536,36 +542,81 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         return new("POTA",default,items) { Skipped=rejected };
     }
 
-    public static Feed ParseCluster(string body)
+    // HamQTH also returns country centroids. They are unsuitable for distance and area checks.
+    static Dictionary<string,string> HamLocations(JsonElement root)
+    {
+        var grids=new Dictionary<string,string>();
+        if (root.TryGetProperty("locations",out var locations) && locations.ValueKind==JsonValueKind.Array)
+            foreach (var row in locations.EnumerateArray())
+            {
+                var grid=Text(row,"grid").ToUpperInvariant();
+                if (Text(row,"source") is "callbook" or "skimmer" && Radio.Position(grid)!=null)
+                    grids[Text(row,"call").ToUpperInvariant()]=grid;
+            }
+        return grids;
+    }
+
+    public static Feed ParseHamRbn(string body,DateTimeOffset now)
+    {
+        using var doc=JsonDocument.Parse(body);
+        var grids=HamLocations(doc.RootElement);
+        var spots=new List<Spot>();
+        int skipped=0;
+        foreach (var row in doc.RootElement.GetProperty("spots").EnumerateArray())
+        {
+            var tx=Text(row,"dxcall").ToUpperInvariant();
+            var mode=Radio.NormalizeMode(Text(row,"mode"));
+            if (tx=="" || mode=="" || !int.TryParse(Text(row,"age"),out int age) || age is <0 or >120 ||
+                !double.TryParse(Text(row,"freq"),NumberStyles.Float,CultureInfo.InvariantCulture,out var khz) ||
+                !double.IsFinite(khz) || khz<=0 || !row.TryGetProperty("skimmers",out var nodes) ||
+                nodes.ValueKind!=JsonValueKind.Array) { skipped++; continue; }
+            foreach (var node in nodes.EnumerateArray())
+            {
+                var rx=Text(node,"call").ToUpperInvariant();
+                if (rx=="" || rx==tx) continue;
+                spots.Add(new(now.AddSeconds(-age),khz/1000,mode,tx,rx,grids.GetValueOrDefault(tx,""),
+                    grids.GetValueOrDefault(rx,""),int.TryParse(Text(node,"snr"),out var snr) ? snr : null,"HamQTH RBN"));
+            }
+        }
+        if (skipped>0 && spots.Count==0) throw new FormatException();
+        return new("HamQTH RBN",default,spots) { Skipped=skipped, Detail="Grouped signals. Time is the newest report per signal." };
+    }
+
+    public static Feed ParseCluster(string body) => ParseCluster(body,false);
+    public static Feed ParseCluster(string body,bool ham)
     {
         using var doc = JsonDocument.Parse(body);
+        var grids=ham ? HamLocations(doc.RootElement) : null;
+        var source=ham ? "HamQTH Cluster" : "DX Cluster";
         List<Spot> items = [];
         int rejected = 0;
         foreach (var row in doc.RootElement.GetProperty("spots").EnumerateArray())
         {
             string Field(string key) => Text(row,key).ToUpperInvariant();
-            var tx = Field("remote");
-            var rx = Field("source");
-            if (tx == "" || rx == "" || !long.TryParse(Field("hz"),out var hz) || hz <= 0 ||
-                !DateTimeOffset.TryParse(Field("ts"),CultureInfo.InvariantCulture,
+            var tx = Field(ham ? "dxcall" : "remote");
+            var rx = Field(ham ? "spotter" : "source");
+            if (tx == "" || rx == "" || !double.TryParse(Field(ham ? "freq" : "hz"),NumberStyles.Float,
+                    CultureInfo.InvariantCulture,out var frequency) || !double.IsFinite(frequency) || frequency <= 0 ||
+                !DateTimeOffset.TryParse(Field(ham ? "time" : "ts"),CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,out var time))
             {
                 rejected++;
                 continue;
             }
-            var note = Field("note");
+            var note = Field(ham ? "comment" : "note");
             if (tx == rx || Regex.IsMatch(note,@"\bQRT\b")) continue;
             var mode = Radio.NormalizeMode(Field("mode"));
-            if (mode == "") mode = Radio.NormalizeMode(Regex.Match(note,@"\b(FT8|FT4|CW|SSB|USB|LSB|PHONE|FM|RTTY|MSK144|Q65|JT65|JT9|JS8(?:CALL)?|B?PSK31|WSPR)\b").Value);
+            if (mode is "" or "DIGI") mode = Radio.NormalizeMode(Regex.Match(note,@"\b(FT8|FT4|CW|SSB|USB|LSB|PHONE|FM|RTTY|MSK144|Q65|JT65|JT9|JS8(?:CALL)?|B?PSK31|WSPR)\b").Value);
             var pota = Regex.IsMatch(note,@"\bPOTA\b");
             var park = Regex.Match(note,@"\b[A-Z]{2}-[0-9]{4,6}\b").Value;
             if (!pota && Regex.IsMatch(note,@"\b(WWFF|SOTA|IOTA)\b")) park = "";
-            var grid = Field("sourcegrid");
-            items.Add(new(time,hz/1e6,mode,tx,rx,Field("remotegrid"),Radio.Position(grid) == null ? "" : grid,
-                Source:"DX Cluster",Park:park == "" ? null : park,CqPota:pota));
+            var grid = grids?.GetValueOrDefault(rx,"") ?? Field("sourcegrid");
+            var remote=grids?.GetValueOrDefault(tx,"") ?? Field("remotegrid");
+            items.Add(new(time,frequency/(ham ? 1000 : 1e6),mode,tx,rx,remote,Radio.Position(grid) == null ? "" : grid,
+                Source:source,Park:park == "" ? null : park,CqPota:pota));
         }
         if (rejected > 0 && items.Count == 0) throw new FormatException();
-        return new("DX Cluster",default,items) { Skipped=rejected };
+        return new(source,default,items) { Skipped=rejected };
     }
 
     public static Feed ParseRbn(string body)
@@ -583,7 +634,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 rejected++;
                 continue;
             }
-            items.Add(new(stamp,khz/1000,Radio.NormalizeMode(Field("mode")),Field("callsign"),Field("spotter"),
+            items.Add(new(stamp,khz/1000,Radio.NormalizeMode(Field("mode")),Field("callsign"),Field("spotter").Replace("-#",""),
                 Snr:int.TryParse(Field("snr"),out var snr) ? snr : null,Source:"RBN"));
         }
         if (rejected > 0 && items.Count == 0) throw new FormatException();
@@ -755,12 +806,18 @@ static class LogFile
         if (cols.Length < 9 || cols[2] != "RX" ||
             !DateTimeOffset.TryParseExact(cols[0],"yyMMdd_HHmmss",CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var time) ||
             !double.TryParse(cols[1],NumberStyles.Float,CultureInfo.InvariantCulture,out var mhz) || !int.TryParse(cols[4],out var snr)) return null;
+        return Decode(time,mhz,Radio.NormalizeMode(cols[3]),snr,cols.AsSpan(7));
+    }
+
+    internal static Spot? Decode(DateTimeOffset time,double mhz,string mode,int snr,ReadOnlySpan<string> cols)
+    {
+        if (cols.Length<2) return null;
         // CQ [direction] sender [grid] or recipient sender report.
-        int index = cols[7] == "CQ" && cols.Length > 9 && Regex.IsMatch(cols[8],@"^([A-Z]{1,4}|\d{3})$") ? 9 : 8;
+        int index = cols[0] == "CQ" && cols.Length > 2 && Regex.IsMatch(cols[1],@"^([A-Z]{1,4}|\d{3})$") ? 2 : 1;
         var call = cols[index].Trim('<','>');
         if (!Regex.IsMatch(call,@"^[A-Z0-9/]{3,18}$") || !call.Any(char.IsDigit) || !call.Any(char.IsLetter) ||
             call is "RR73" or "73" || Radio.Position(call) != null) return null;
         var grid = cols.Length > index+1 && cols[index+1] != "RR73" && Radio.Position(cols[index+1]) != null ? cols[index+1] : "";
-        return new(time,mhz,Radio.NormalizeMode(cols[3]),call,"Local",grid,Snr:snr,Source:"WSJT-X",CqPota:index == 9 && cols[8] == "POTA");
+        return new(time,mhz,mode,call,"Local",grid,Snr:snr,Source:"WSJT-X",CqPota:index == 2 && cols[1] == "POTA");
     }
 }

@@ -37,6 +37,13 @@ public partial class OptionsWindow : Window
             }
         };
         var sources = prefs.Sources;
+        SetupScoring(prefs.Scoring);
+        ResetLogs.Click += (_,_) => { Verbosity.SelectedIndex=0; Retention.Text="60"; };
+        HamCluster.IsChecked=sources.HamCluster;
+        HamRbn.IsChecked=sources.HamRbn;
+        Udp.IsChecked=sources.Udp;
+        UdpPort.Text=sources.UdpPort.ToString();
+        ResetPort.Click += (_,_) => UdpPort.Text="2237";
         Live.IsChecked = sources.Live;
         Psk.IsChecked = sources.Psk;
         Wspr.IsChecked = sources.Wspr;
@@ -359,13 +366,21 @@ public partial class OptionsWindow : Window
                 Invalid("Use 1–30 minutes for spot age and 1–1440 minutes for repeats.",PopupsTab);
             return;
         }
+        var scoring=ReadScoring();
+        if (!scoring.Valid()) { Invalid("Give at least one component a positive weight.",ScoringTab); return; }
+        var port=Number(UdpPort);
+        if (port is <1024 or >65535)
+        {
+            if (Udp.IsChecked==true) { Invalid("Use a UDP port from 1024 to 65535.",SourcesTab); return; }
+            port=2237;
+        }
         var sources = new Sources(Live.IsChecked == true,Psk.IsChecked == true,Wspr.IsChecked == true,Noaa.IsChecked == true,
             Rbn.IsChecked == true,Log.IsChecked == true,Calendar.IsChecked == true,PotaSource.IsChecked == true,Cluster.IsChecked == true,
-            PublicDns.IsChecked == true);
+            PublicDns.IsChecked == true,HamCluster.IsChecked==true,HamRbn.IsChecked==true,Udp.IsChecked==true,port);
         var hidden = Continent.None;
         foreach (var (area,box) in continentBoxes)
             if (box.IsChecked == true) hidden |= area;
-        var prefs = new Preferences { HiddenContinents=hidden, Sources=sources, Popups=rules, Rare=watchEntries.Rare, Distances=limits, Unit=unit,
+        var prefs = new Preferences { Scoring=scoring, HiddenContinents=hidden, Sources=sources, Popups=rules, Rare=watchEntries.Rare, Distances=limits, Unit=unit,
             Logging=(LogLevel)Verbosity.SelectedIndex, LogMinutes=minutes, SpotAlerts=spotAlerts,
             KeepRareOnTop=watchEntries.KeepRareOnTop, AlwaysShowPotaSpots=AlwaysShowPotaSpots.IsChecked == true,
             AlwaysShowExpeditionSpots=AlwaysShowExpeditionSpots.IsChecked == true };

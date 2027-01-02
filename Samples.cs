@@ -48,6 +48,7 @@ static class Checks
             if (!success) throw new Exception(name);
             Console.WriteLine("Passed " + name);
         }
+        BetaChecks.Run(Check);
         CheckLogging(Check);
         CheckOutlook(Check);
         var solar = Feeds.ParseSolar("""
