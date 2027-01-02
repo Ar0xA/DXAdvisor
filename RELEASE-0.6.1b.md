@@ -21,6 +21,6 @@ The Mac preview is ad-hoc signed and has no Apple notarization. macOS may block 
 
 ## Reliability and testing
 
-The outlook respects the current DNS preference and can display ratings when Kp is missing. An invalid PSK Reporter polling timestamp no longer prevents collection.
+The outlook respects the current DNS preference and can display ratings when Kp is missing. Closing or hiding the outlook cancels pending requests. Invalid PSK Reporter timestamps and extreme cache expiry dates no longer interrupt scans.
 
 This is a beta. Extended unattended monitoring, high-DPI checks and real desktop alert delivery remain part of the [field testing plan](https://github.com/Ar0xA/DXAdvisor/blob/0.6.1b/ROADMAP.md). Please include the platform, UTC time and source status when reporting problems. Remove personal details before sharing logs.

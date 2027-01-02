@@ -299,6 +299,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 using var stamp = pskState==null ? null : OpenStamp(Path.ChangeExtension(pskState,"hamqsl-next"));
                 if (stamp!=null && hamNext<=now) hamNext=ReadStamp(stamp,now);
                 if (hamNext>now) return (hit ?? new Feed(name,default,[],"Queued")) with { NextCheck=hamNext };
+                token.ThrowIfCancellationRequested();
                 hamNext=now.AddHours(1);
                 SaveStamp(stamp,hamNext);
             }
@@ -409,9 +410,11 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
     static DateTimeOffset NextPoll(HttpResponseMessage response,DateTimeOffset now,int minutes)
     {
         var next = now.AddMinutes(minutes);
+        // Ignore implausible cache lifetimes before projecting later PSK slots.
+        // Explicit service rate limits are handled separately.
         var expires = response.Headers.CacheControl?.MaxAge is {} age ?
             now + age - (response.Headers.Age ?? TimeSpan.Zero) : response.Content.Headers.Expires;
-        return expires > next ? expires.Value : next;
+        return expires > next && expires <= now.AddDays(7) ? expires.Value : next;
     }
 
     public static Feed ParsePsk(string body)

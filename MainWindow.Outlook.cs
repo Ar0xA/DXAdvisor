@@ -9,6 +9,14 @@ public partial class MainWindow
     readonly Flyout outlookMenu = new();
     readonly Button pin = new();
     DateTimeOffset nextOutlook;
+    CancellationTokenSource? activeOutlook;
+    HfPanel? loadingPanel;
+
+    void CancelOutlook()
+    {
+        if (loadingPanel==pinned) nextOutlook=default;
+        activeOutlook?.Cancel();
+    }
 
     void SetupOutlook()
     {
@@ -25,6 +33,7 @@ public partial class MainWindow
             panel.Loading();
             await LoadOutlook(panel);
         };
+        outlookMenu.Closed += (_,_) => { if (loadingPanel==panel) CancelOutlook(); };
         pin.Click += (_,_) => TogglePin();
         HfOutlook.Click += (_,_) =>
         {
@@ -55,7 +64,18 @@ public partial class MainWindow
             InlineHf.IsVisible = inline;
             HfOutlook.Content = inline ? "Unpin HF" : "HF outlook  ▾";
         }
-        if (!inline || !Dashboard.IsVisible || WindowState==WindowState.Minimized || DateTimeOffset.UtcNow < nextOutlook) return;
+        if (!Dashboard.IsVisible || WindowState==WindowState.Minimized || !HfOutlook.IsVisible)
+        {
+            outlookMenu.Hide();
+            CancelOutlook();
+            return;
+        }
+        if (!inline)
+        {
+            if (loadingPanel==pinned) CancelOutlook();
+            return;
+        }
+        if (DateTimeOffset.UtcNow < nextOutlook) return;
         if (nextOutlook==default || pinned.Expired) pinned.Loading();
         nextOutlook = DateTimeOffset.MaxValue;
         _ = LoadOutlook(pinned);
@@ -63,7 +83,11 @@ public partial class MainWindow
 
     async Task LoadOutlook(HfPanel panel)
     {
-        var token = monitoring.Token;
+        activeOutlook?.Cancel();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(monitoring.Token);
+        activeOutlook = request;
+        loadingPanel = panel;
+        var token = request.Token;
         try
         {
             var feed = current!.Station.Demo ? null : await feeds.ReadOutlook(token,current.Options.Sources.PublicDns);
@@ -82,6 +106,14 @@ public partial class MainWindow
             if (token.IsCancellationRequested) return;
             if (panel==pinned) nextOutlook = DateTimeOffset.UtcNow.AddMinutes(1);
             panel.ShowRatings(new Feed("W5MMW",default,[],"Unavailable"));
+        }
+        finally
+        {
+            if (activeOutlook==request)
+            {
+                activeOutlook=null;
+                loadingPanel=null;
+            }
         }
     }
 }

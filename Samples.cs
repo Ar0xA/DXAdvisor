@@ -114,6 +114,11 @@ static class Checks
         var top = Analyze([new("",now,items)]).Ranking.First();
         Check(top.Band=="20m" && top.Nearby==2,
             "regional activity beats 100 personal reports, stale and duplicate filtering");
+        var ownReports = Analyze([new("",now,[
+            new(now,7.074,"FT8",s.Call,"K1ABC"),new(now.AddMinutes(-1),7.074,"FT8",s.Call,"K1ABC"),
+            new(now,7.074,"FT8",s.Call,"K2ABC")])]).Ranking.Single(b=>b.Band=="40m");
+        Check(ownReports.Modes["FT8"] is { Calls:2, Personal:2 } && ownReports.Breakdown.Activity==0,
+            "own transmissions count distinct receivers without increasing regional activity");
         var modes = s with { Modes=["FT8","FT4"],Watch=[] };
         List<Spot> Activity(double mhz,string mode,int count) => Enumerable.Range(1,count)
             .Select(i => new Spot(now.AddMinutes(-1),mhz,mode,$"DL{i}ABC","PA1RX","JO62","JO22AA")).ToList();
@@ -782,6 +787,17 @@ static class Checks
         HttpResponseMessage Psk() => Reply("<receptionReports/>");
         List<Feed> Scan(Feeds source, Selection selection, Preferences options) =>
             source.Read(selection,null,options).GetAwaiter().GetResult();
+
+        var extreme = new ResponseQueue();
+        extreme.Responses.Enqueue(() =>
+        {
+            var response = Psk();
+            response.Content.Headers.Expires = DateTimeOffset.MaxValue;
+            return response;
+        });
+        var forecast = Scan(new Feeds(extreme,clock),s,prefs);
+        check(forecast.Count==3 && forecast.First().Status=="OK" && forecast.First().NextCheck<=now.AddDays(7),
+            "extreme HTTP expiry cannot overflow PSK forecasts");
 
         var polls=new Feeds(fake,clock);
         for (int i=0;i<6;i++) fake.Responses.Enqueue(Psk);

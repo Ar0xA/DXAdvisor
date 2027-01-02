@@ -101,6 +101,7 @@ public partial class MainWindow : Window
         };
         PropertyChanged += (_,e) =>
         {
+            if (e.Property == WindowStateProperty) UpdateOutlook();
             if (e.Property == WindowStateProperty && e.OldValue is WindowState.Minimized &&
                 current?.Station.Demo == false) Refresh();
         };
@@ -162,6 +163,7 @@ public partial class MainWindow : Window
     {
         Welcome.IsVisible = page == Welcome;
         Dashboard.IsVisible = page == Dashboard;
+        UpdateOutlook();
         Info.IsVisible = page == Info;
         StationInfo.IsVisible = current != null;
         ExitDemo.IsVisible = current?.Station.Demo == true;
@@ -366,7 +368,7 @@ public partial class MainWindow : Window
             // Keep feeds running while minimized, but skip work that only paints the dashboard.
             var quiet = config.Options.Popups.Quiet(DateTime.Now.TimeOfDay);
             if (quiet && popup.IsVisible) popup.Dismiss();
-            if (background && (!config.Notifications || quiet || PauseForFullscreen(config.Options.Popups)))
+            if (background && (OperatingSystem.IsMacOS() || !config.Notifications || quiet || PauseForFullscreen(config.Options.Popups)))
             {
                 notifications.Clear();
                 return;
@@ -660,7 +662,7 @@ public partial class MainWindow : Window
     void ShowNextToast()
     {
         if (closed || !IsEnabled || current == null || current.Station.Demo || Notify.IsChecked != true ||
-            popup.IsVisible) return;
+            popup.IsVisible || (OperatingSystem.IsMacOS() && WindowState == WindowState.Minimized)) return;
         var rules = current.Options.Popups;
         var now = DateTimeOffset.UtcNow;
         if (rules.Quiet(now.LocalDateTime.TimeOfDay) || PauseForFullscreen(rules) ||

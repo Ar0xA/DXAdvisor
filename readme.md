@@ -1,6 +1,6 @@
 # DX Advisor 0.6.1b
 
-See the [release plan](ROADMAP.md) for milestones and verification criteria.
+See the [release plan](https://github.com/Ar0xA/DXAdvisor/blob/main/ROADMAP.md) for milestones and verification criteria.
 
 DX Advisor is a small C# and Avalonia desktop app for amateur radio operators. Enter your Maidenhead locator and it ranks your chosen bands by recent activity around you. You can compare bands while your radio listens on just one.
 
