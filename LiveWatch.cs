@@ -172,6 +172,7 @@ sealed class LiveWatch
                     attempt = DateTimeOffset.UtcNow;
                     reason = "";
                 }
+                AppLog.Current?.Write("PSK live connected");
                 var connected = DateTimeOffset.UtcNow;
                 while (client.IsConnected)
                 {
@@ -197,6 +198,7 @@ sealed class LiveWatch
             }
             lock (history)
             {
+                AppLog.Current?.Write($"PSK live disconnected, retry in {delay}s");
                 status = "Reconnecting";
                 if (reason.Length == 0) reason = "Stream disconnected.";
                 attempt = DateTimeOffset.UtcNow;

@@ -3,7 +3,7 @@ name: Desktop builds
 on:
   push:
     branches: [main]
-    tags: ['0.*']
+    tags: ['0.*', '1.*']
   pull_request:
   workflow_dispatch:
 
@@ -21,6 +21,8 @@ jobs:
             rid: linux-x64
           - os: windows-2022
             rid: win-x64
+          - os: macos-15
+            rid: osx-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -47,6 +49,10 @@ jobs:
           cp LICENSE readme.md package/
           mkdir dist
           tar -czf "dist/DXAdvisor-$RID.tar.gz" -C package .
+
+      - name: Package and test Apple Silicon app
+        if: runner.os == 'macOS'
+        run: bash packaging/macos.sh
 
       - name: Test and package Windows
         if: runner.os == 'Windows'

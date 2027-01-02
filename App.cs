@@ -28,7 +28,7 @@ sealed class App : Application
             Console.Error.WriteLine("DX Advisor is already running or cannot lock its settings: "+ex.Message);
             return;
         }
-        using (lease) AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        using (lease) AppLog.Run(profile,() => AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args));
     }
 
     public override void Initialize()

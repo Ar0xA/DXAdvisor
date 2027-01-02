@@ -14,6 +14,7 @@ record Settings(Selection Station, string Path, bool Notifications)
 {
     public Preferences Options { get; init; } = new();
     public string? SkippedVersion { get; init; }
+    public bool PinHf { get; init; }
     public bool WatchInitialized { get; init; }
     public Settings WithExamples()
     {
@@ -57,6 +58,7 @@ public partial class MainWindow : Window
         Title = "DX Advisor "+Updates.Installed;
         Alerts.ItemTemplate = new FuncDataTemplate<AlertRow>((item,_) =>
             item == null ? null : ReportRow(item.Report,item.Minutes));
+        SetupOutlook();
         SetupCards();
         SetupWindowPlacement();
         RankBy.SelectionChanged += (_,_) => RenderBands();
@@ -126,7 +128,10 @@ public partial class MainWindow : Window
         Closed += (_,_) => { closed=true; monitoring.Cancel(); updateTimer.Stop(); live?.Stop(); timer.Stop(); partialResults.Stop(); popup.Dismiss(); };
         Opened += async (_,_) =>
         {
-            if (SettingsStore.Load(FileName,Example,out var recovered) is {} config)
+            var config = SettingsStore.Load(FileName,Example,out var recovered);
+            AppLog.Current?.Configure(config?.Options ?? saved.Options);
+            if (recovered) AppLog.Current?.Write("Restored backup settings");
+            if (config != null)
             {
                 saved = config;
                 ArrangeCards(saved.Layout);
@@ -196,6 +201,7 @@ public partial class MainWindow : Window
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            AppLog.Current?.Error("Saving settings failed",e);
             ShowError("Cannot write "+FileName);
             return false;
         }
@@ -211,6 +217,8 @@ public partial class MainWindow : Window
             Options=changes.Options, Notifications=changes.Enabled,
             Layout=changes.Reset ? new CardLayout() : saved.Layout };
         if (!Persist()) { saved=previous; return; }
+        if (previous.Options.Logging!=saved.Options.Logging || previous.Options.LogMinutes!=saved.Options.LogMinutes)
+            AppLog.Current?.Configure(saved.Options);
         if (changes.Reset) ArrangeCards(saved.Layout);
         ApplyMonitoringOptions();
     }
@@ -264,8 +272,10 @@ public partial class MainWindow : Window
 
     void Start(Settings settings)
     {
+        AppLog.Current?.Write(settings.Station.Demo ? "Sample mode started" : "Monitoring started");
         monitoring.Cancel();
         monitoring = new();
+        nextOutlook = default;
         popup.Dismiss();
         // Keep live history and the calendar when editing targets. Rebuild grid topics even if calls did not change.
         if (!settings.Options.Sources.Calendar || current?.Station.Demo != false || settings.Station.Demo) cached = [];
@@ -311,6 +321,7 @@ public partial class MainWindow : Window
                 config.Options.Sources.Log && config.Path.Length==0 ? LogFile.Find() : config.Path,
                 config.Options,liveHealthy,targets,token,Publish),token);
             if (closed || run!=generation) return;
+            AppLog.Current?.Write($"Collected {reports.Count} sources, {reports.Sum(f=>f.Spots.Count)} reports",LogLevel.Debug);
             cached = reports;
             scanError = null;
             nextScan = Feed.NextCollection(reports,DateTimeOffset.UtcNow);
@@ -320,6 +331,7 @@ public partial class MainWindow : Window
         {
             if (closed || run!=generation) return;
             nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
+            AppLog.Current?.Error("Collection failed",e);
             scanError = "Collection failed · "+e.Message;
         }
         finally
@@ -364,6 +376,7 @@ public partial class MainWindow : Window
             var (data,rows,eligible,health) = await Task.Run(() =>
             {
                 var input = session == null ? reports : [session.Snapshot(), ..reports];
+                AppLog.Current?.Write($"Analyzing {input.Count} sources, background={background}",LogLevel.Trace);
                 var scan = Radio.Analyze(s,input,DateTimeOffset.UtcNow,config.Options,token,notificationsOnly:background);
                 var candidates = config.Notifications && !s.Demo
                     ? NotificationQueue.Prepare(scan,config.Options.Popups,s.Grid) : null;
@@ -390,6 +403,7 @@ public partial class MainWindow : Window
             if (!closed && generation == run && config == current)
             {
                 nextScan = DateTimeOffset.UtcNow.AddMinutes(1);
+                AppLog.Current?.Error("Scan failed",e);
                 scanError = "Scan failed · "+e.GetType().Name+". "+e.Message;
                 Render(new Scan([],[],[],[],cached,null,DateTimeOffset.UtcNow),config.Station);
                 Status.Text = "Scan failed. Retrying in one minute. "+e.Message;
@@ -545,6 +559,7 @@ public partial class MainWindow : Window
         health ??= SourceHealth(data);
         if (collecting && !s.Demo && current != null) Health.AddPending(health,current.Options.Sources,s);
         SetBandActivity(data,s,health);
+        UpdateOutlook();
         Weather.Text = data.Kp is double k ? $"Kp {k:0.0}  ·  {(k >= 5 ? "Disturbed" : "Below storm level")}" :
             !s.Demo && current?.Options.Sources.Noaa == false ? "Kp off" :
             health.Any(h => h.Name == "NOAA" && h.State == "Checking") ? "Checking Kp…" : "Kp unavailable";
@@ -565,7 +580,7 @@ public partial class MainWindow : Window
 
             Regional calls contribute up to 35 points on a square-root scale relative to the busiest selected band. DX reach adds up to 25 using the number and share of distant calls plus the 90th percentile distance. DX starts at 1,500 km on HF or 300 km at 50 MHz and above, independent of your alert settings. Geographic spread adds up to 15 for continents, Maidenhead fields and directions. Personal non-beacon reports and the 15-minute trend each add up to 10 points. WSPR contributes up to 5 points. Report weight halves every 12 minutes. Kp ≥ 5 reduces HF scores by 10%. WSPR alone shows beacon propagation. CW and voice need reports in those modes.
 
-            PSK Reporter by Philip Gladstone provides snapshot data. DX Advisor sends at most one history query every five minutes, shared by your grid and station. When live reception is unavailable, exact calls share one additional turn in the rotation. Tom Fanning M0LTE provides the live PSK Reporter stream. WSPR reports from PSK Reporter count even when WSPR.live is offline. Reverse Beacon Network via Carrier Wave checks your call on HF and 6m every three minutes. Planetary Kp uses NOAA SWPC, with a one-minute estimate and W5MMW snapshot as backups. WSJT-X contributes local decodes. Report coverage depends on participating stations.
+            PSK Reporter by Philip Gladstone provides snapshot data. DX Advisor sends at most one history query every five minutes, shared by your grid and station. When live reception is unavailable, exact calls share one additional turn in the rotation. Tom Fanning M0LTE provides the live PSK Reporter stream. WSPR reports from PSK Reporter count even when WSPR.live is offline. Reverse Beacon Network via Carrier Wave checks your call on HF and 6m every three minutes. Planetary Kp uses NOAA SWPC, with a one-minute estimate and W5MMW snapshot as backups. HF outlook uses W5MMW with HamQSL by N0NBH as a backup. WSJT-X contributes local decodes. Report coverage depends on participating stations.
 
             DX Cluster reports come from G7VRD. Missing receiver grids can be matched to recent PSK Reporter receivers. A missing mode requires a mode in the comment or a matching POTA frequency.
 

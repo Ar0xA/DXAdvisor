@@ -23,6 +23,12 @@ static class SettingsStore
                     SeventyCm=distance && rules.SeventyCm, Wspr=wspr }
             }};
         }
+        // Repair invalid diagnostic choices without losing station settings.
+        config = config with { Options=config.Options with
+        {
+            Logging=Enum.IsDefined(config.Options.Logging) ? config.Options.Logging : LogLevel.Normal,
+            LogMinutes=config.Options.LogMinutes is >= 1 and <= AppLog.MaxMinutes ? config.Options.LogMinutes : 60
+        }};
         // Never supply a sample locator or callsign to a real station. Missing selections
         // are repaired before opening the editor, not passed through to monitoring.
         var bands = station.Bands?.Where(b => b!=null && Radio.Bands.ContainsKey(b)).Distinct().ToArray();

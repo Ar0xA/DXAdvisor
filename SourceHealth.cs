@@ -1,6 +1,12 @@
+record HfRating(string Band,string Day,string Night);
+
 record Feed(string Name, DateTimeOffset Checked, List<Spot> Spots, string Status = "OK", double? Kp = null,
     List<Expedition>? Calendar = null, List<Activation>? Schedule = null)
 {
+    public HfRating[] Hf { get; init; } = [];
+    public bool HasOutlook(DateTimeOffset now) => Hf.Length>0 &&
+        Observed>now.AddHours(-6) && Observed<=now.AddMinutes(1);
+    public bool FullOutlook => Hf.Length==4 && Hf.All(r=>r.Day!="—" && r.Night!="—");
     public DateTimeOffset? LastSuccess { get; init; }
     public DateTimeOffset? Observed { get; init; }
     public DateTimeOffset? NextCheck { get; init; }

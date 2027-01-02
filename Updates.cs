@@ -19,18 +19,21 @@ static class Updates
     public static Uri ReleasePage(string tag) =>
         new("https://github.com/Ar0xA/DXAdvisor/releases/tag/"+Uri.EscapeDataString(tag));
 
-    // Compare tags such as 0.2b numerically, with a final release above its beta.
+    // Compare numeric versions first, then beta < rc1 < rc2 < ... < stable.
     static Version? Parse(string tag)
     {
-        var match = Regex.Match(tag,@"\A[vV]?(\d+\.\d+(?:\.\d+)?)(b|-beta)?\z",RegexOptions.IgnoreCase);
+        var match = Regex.Match(tag,@"\A[vV]?(\d+\.\d+(?:\.\d+)?)(b|-beta|-rc\.?([1-9]\d*))?\z",RegexOptions.IgnoreCase);
         if (!match.Success || !Version.TryParse(match.Groups[1].Value,out var number)) return null;
-        return new(number.Major,number.Minor,Math.Max(0,number.Build),match.Groups[2].Success ? 0 : 1);
+        int stage = match.Groups[2].Success ? 0 : int.MaxValue;
+        if (match.Groups[3].Success && (!int.TryParse(match.Groups[3].Value,out stage) || stage==int.MaxValue)) return null;
+        return new(number.Major,number.Minor,Math.Max(0,number.Build),stage);
     }
 
     public static string? FindUpdate(string json, string installed, string? skipped)
     {
         var latest = Parse(installed);
         if (latest == null) return null;
+        bool stable = latest.Revision==int.MaxValue;
         string? result = null;
         using var document = JsonDocument.Parse(json);
         if (document.RootElement.ValueKind != JsonValueKind.Array) return null;
@@ -41,6 +44,8 @@ static class Updates
                 !release.TryGetProperty("tag_name",out var name) || name.ValueKind != JsonValueKind.String) continue;
             var tag = name.GetString()!;
             if (Parse(tag) is not {} version || version <= latest) continue;
+            if (stable && (version.Revision!=int.MaxValue ||
+                release.TryGetProperty("prerelease",out var preview) && preview.ValueKind==JsonValueKind.True)) continue;
             latest = version;
             result = tag;
         }

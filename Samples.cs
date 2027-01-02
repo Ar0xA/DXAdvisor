@@ -48,6 +48,15 @@ static class Checks
             if (!success) throw new Exception(name);
             Console.WriteLine("Passed " + name);
         }
+        CheckLogging(Check);
+        CheckOutlook(Check);
+        var solar = Feeds.ParseSolar("""
+            {"observed_utc":"2026-12-31T10:00:00Z","current":{"kindex":{"value":2}},
+             "bands":[null,{"name":"12m-10m","day":{"conditions":"Unknown"},"night":{"conditions":"Poor"}},
+                      {"name":"80m-40m","day":{"conditions":"Good"},"night":{"conditions":"Fair"}}]}
+            """);
+        Check(solar.Kp==2 && solar.Hf is [{Band:"80m–40m",Day:"Good",Night:"Fair"},{Day:"—",Night:"Poor"}],
+            "HF outlook keeps band order and ignores malformed ratings without losing Kp");
         var now = DateTimeOffset.UtcNow;
         const string releases = """
             [{"tag_name":"0.10b","draft":false},{"tag_name":"0.9b","draft":false},
@@ -60,6 +69,22 @@ static class Checks
             DXAdvisor.Updates.FindUpdate(releases,"0.2b","0.9b")=="0.10b" &&
             DXAdvisor.Updates.ReleasePage("0.10b").AbsoluteUri=="https://github.com/Ar0xA/DXAdvisor/releases/tag/0.10b",
             "skip only the selected update and link to its GitHub release");
+        const string candidates = """
+            [{"tag_name":"1.0.0-rc10","prerelease":true,"draft":false},{"tag_name":"1.0-rc.2","draft":false},
+             {"tag_name":"1.0.0-rc11","draft":true},{"tag_name":"0.6.1b","draft":false}]
+            """;
+        Check(DXAdvisor.Updates.FindUpdate(candidates,"0.6.1b",null)=="1.0.0-rc10" &&
+            DXAdvisor.Updates.FindUpdate(candidates,"1.0-rc.2",null)=="1.0.0-rc10" &&
+            DXAdvisor.Updates.FindUpdate(candidates,"1.0.0-rc1","1.0.0-rc10")==null,
+            "beta and RC installations discover numbered candidates and respect skipped tags");
+        const string stable = """
+            [{"tag_name":"1.0.0","draft":false},{"tag_name":"1.1b","draft":false},
+             {"tag_name":"1.2-rc.1","draft":false},{"tag_name":"1.3","draft":false,"prerelease":true}]
+            """;
+        Check(DXAdvisor.Updates.FindUpdate(stable,"0.9",null)=="1.0.0" &&
+            DXAdvisor.Updates.FindUpdate(stable,"1.0",null)==null &&
+            DXAdvisor.Updates.FindUpdate("""[{"tag_name":"1.0","draft":false}]""","1.0.0-rc10",null)=="1.0",
+            "stable channel excludes previews and a final release supersedes its RC");
         var ts = now.ToUnixTimeSeconds();
         var s = new Selection("JO22AA","PA0EX",["40m","20m","2m","70cm"],["FT8","CW"],["JA*"],3000,true);
         Check(s.Valid() && !(s with { Grid="JO99YY" }).Valid() && Radio.Distance("JO22","FN42") is > 5000 and < 6000,"locator and distance");
@@ -368,6 +393,126 @@ static class Checks
         var off = new Sources(false,false,false,false,false,false,false,false,false);
         Check(new Feeds().Read(scope,"missing",prefs with { Sources=off }).GetAwaiter().GetResult().Count == 0,
             "all HTTP and local sources off");
+    }
+
+    static void CheckOutlook(Action<bool,string> check)
+    {
+        var clock = new ManualTime(DateTimeOffset.Parse("2027-01-02T10:00:00Z"));
+        var http = new ResponseQueue();
+        var dir = Directory.CreateTempSubdirectory("dx-solar-");
+        var state = Path.Combine(dir.FullName,"psk-next");
+        var station = new Selection("JO22","",["20m"],["FT8"],[],4000,false);
+        var off = new Sources(false,false,false,false,false,false,false,false,false);
+        const string ham = """
+            <solar><solardata><updated> 02 Jan 2027 0931 GMT</updated><kindex>8</kindex>
+            <calculatedconditions>
+              <band name="12m-10m" time="night">Poor</band><band name="80m-40m" time="day">Fair</band>
+              <band name="30m-20m" time="day">Good</band><band name="17m-15m" time="day">Fair</band>
+              <band name="12m-10m" time="day">Poor</band><band name="80m-40m" time="night">Good</band>
+              <band name="30m-20m" time="night">Good</band><band name="17m-15m" time="night">Fair</band>
+            </calculatedconditions></solardata></solar>
+            """;
+        const string primary = """
+            {"observed_utc":"2027-01-02T10:00:00Z","current":{"kindex":{"value":null}},"bands":[
+            {"name":"80m-40m","day":{"conditions":"Good"},"night":{"conditions":"Fair"}},
+            {"name":"30m-20m","day":{"conditions":"Good"},"night":{"conditions":"Fair"}},
+            {"name":"17m-15m","day":{"conditions":"Fair"},"night":{"conditions":"Poor"}},
+            {"name":"12m-10m","day":{"conditions":"Fair"},"night":{"conditions":"Poor"}}]}
+            """;
+        void Reply(string body) => http.Responses.Enqueue(()=>new(System.Net.HttpStatusCode.OK){Content=new StringContent(body)});
+        Feed Outlook(Feeds feeds) => feeds.ReadOutlook(default,false).GetAwaiter().GetResult();
+        try
+        {
+            var feeds = new Feeds(http,clock,state);
+            Reply(primary);
+            var fresh = Outlook(feeds);
+            check(fresh.Name=="W5MMW" && fresh.Kp==null && fresh.FullOutlook && http.Requests.Count==1,
+                "full HF outlook without Kp needs no alternate request");
+            check(fresh.HasOutlook(clock.Now.AddHours(6).AddTicks(-1)) && !fresh.HasOutlook(clock.Now.AddHours(6)) &&
+                !fresh.HasOutlook(clock.Now.AddMinutes(-2)),"HF excludes future and exactly six-hour-old observations");
+            clock.Now=clock.Now.AddMinutes(10);
+            Reply(primary.Replace("10:00:00","03:00:00"));
+            Reply(ham);
+            var alt = Outlook(feeds);
+            check(alt.Name=="HamQSL" && alt.FullOutlook && alt.Kp==null &&
+                alt.Hf[0]==new HfRating("80m–40m","Fair","Good") && alt.Observed==DateTimeOffset.Parse("2027-01-02T09:31:00Z") &&
+                alt.NextCheck==clock.Now.AddMinutes(10) && http.Requests.Last().Host=="www.hamqsl.com",
+                "stale primary switches to ordered HamQSL ratings without importing Kp");
+            clock.Now=clock.Now.AddMinutes(10);
+            Reply(primary.Replace("Good","Unknown"));
+            check(Outlook(feeds).Name=="HamQSL" && http.Requests.Count==4,"partial primary uses cached complete backup");
+            clock.Now=clock.Now.AddMinutes(10);
+            Reply(primary);
+            check(Outlook(feeds).Name=="W5MMW" && http.Requests.Count==5,"full primary automatically recovers before the hourly backup deadline");
+            feeds = new Feeds(http,clock,state);
+            Reply("invalid");
+            check(!Outlook(feeds).HasOutlook(clock.Now) && http.Requests.Count==6,"HamQSL hourly limit survives restart");
+            clock.Now=clock.Now.AddMinutes(40);
+            Reply("invalid");
+            Reply("<solar/>");
+            check(!Outlook(feeds).HasOutlook(clock.Now) && http.Requests.Count==8,"invalid backup cannot create ratings");
+            File.WriteAllBytes(state,BitConverter.GetBytes(DateTimeOffset.MaxValue.UtcTicks));
+            Reply("<receptionReports/>");
+            var result=feeds.Read(station,null,new Preferences { Sources=off with { Psk=true } }).GetAwaiter().GetResult();
+            check(result.Single().Status=="OK" && result.Single().NextCheck==clock.Now.AddMinutes(5),
+                "corrupt far-future PSK deadline repaired on next request");
+
+            bool? probe = null;
+            var dns = new Feeds(http,clock,dnsProbe:(_,enabled)=>{probe=enabled;return Task.FromResult(false);});
+            dns.Read(station,null,new Preferences { Sources=off with { PublicDns=true } }).GetAwaiter().GetResult();
+            http.Responses.Enqueue(()=>throw new HttpRequestException(HttpRequestError.NameResolutionError));
+            Reply(ham);
+            Outlook(dns);
+            clock.Now=clock.Now.AddSeconds(30);
+            Outlook(dns);
+            check(probe==false,"outlook DNS retry uses new preference before the next collection");
+        }
+        finally { dir.Delete(true); }
+    }
+
+    static void CheckLogging(Action<bool,string> check)
+    {
+        var dir = Directory.CreateTempSubdirectory("dx-log-test");
+        try
+        {
+            var path = Path.Combine(dir.FullName,"logs","DXAdvisor.log");
+            var clock = new ManualTime(DateTimeOffset.UtcNow);
+            var station = new Selection("JO22","",["20m"],["CW"],[],4000,false);
+            var file = Path.Combine(dir.FullName,"station.json");
+            var settings = new DXAdvisor.Settings(station,"",false)
+            {
+                PinHf=true, Options=new Preferences { Logging=LogLevel.Trace, LogMinutes=180 }
+            };
+            DXAdvisor.SettingsStore.Save(file,settings);
+            check(DXAdvisor.SettingsStore.Load(file,station,out _) is { PinHf:true, Options:{ Logging:LogLevel.Trace, LogMinutes:180 } },
+                "pin and log settings survive restart");
+            var log = new AppLog(path,clock);
+            var prefs = new Preferences();
+            log.Configure(prefs);
+            log.Write("startup");
+            log.Write("hidden",LogLevel.Debug);
+            check(File.ReadAllText(path).Contains("startup") && !File.ReadAllText(path).Contains("hidden"),"normal logging by default");
+            clock.Now = clock.Now.AddMinutes(59);
+            log.Write("recent");
+            clock.Now = clock.Now.AddMinutes(2);
+            log.Trim();
+            check(File.ReadAllLines(path) is [var line] && line.Contains("recent"),"idle rotation retains only the last hour");
+            log.Configure(prefs with { Logging=LogLevel.Debug, LogMinutes=120 });
+            log.Write("debug event",LogLevel.Debug);
+            log.Write("hidden",LogLevel.Trace);
+            clock.Now = clock.Now.AddMinutes(61);
+            log = new AppLog(path,clock);
+            log.Configure(prefs with { Logging=LogLevel.Trace, LogMinutes=120 });
+            log.Write("trace event",LogLevel.Trace);
+            var text = File.ReadAllText(path);
+            check(text.Contains("debug event") && text.Contains("trace event") && !text.Contains("hidden"),"diagnostic levels and retained history after restart");
+            log.Configure(prefs);
+            check(!File.ReadAllText(path).Contains("debug event") && Directory.GetFiles(log.Folder).Length==1,"shorter retention applies immediately without archives");
+            log.Error("test",new Exception("private data"));
+            check(!File.ReadAllText(path).Contains("private data"),"logs omit exception messages");
+            new AppLog(Path.Combine(path,"invalid"),clock).Write("unwritable");
+        }
+        finally { dir.Delete(true); }
     }
 
     sealed class ManualTime(DateTimeOffset start) : TimeProvider

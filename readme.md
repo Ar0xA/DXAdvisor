@@ -1,21 +1,24 @@
-# DX Advisor 0.5b
+# DX Advisor 0.6.1b
 
-See the [release plan](https://github.com/Ar0xA/DXAdvisor/blob/0.5b/ROADMAP.md) for milestones and verification criteria.
+See the [release plan](ROADMAP.md) for milestones and verification criteria.
 
 DX Advisor is a small C# and Avalonia desktop app for amateur radio operators. Enter your Maidenhead locator and it ranks your chosen bands by recent activity around you. You can compare bands while your radio listens on just one.
 
 ## Get started
 
-Download the [Windows or Linux x64 build](https://github.com/Ar0xA/DXAdvisor/releases). Both packages include .NET 8.
+Download the [desktop build for your platform](https://github.com/Ar0xA/DXAdvisor/releases). All packages include .NET 8.
 
 - **Windows** — Extract the ZIP and open `DXAdvisor.exe`.
 - **Linux** — Extract the tarball and run `./DXAdvisor` from the extracted directory. The desktop needs X11 or XWayland and the usual font and X11 libraries.
+- **macOS on Apple Silicon (M series)** — Extract `DXAdvisor-osx-arm64.zip`, move `DX Advisor.app` to Applications and open it. This preview is ad-hoc signed and has no Apple notarization. macOS may block it on first launch. Alerts appear inside the visible app window. System notifications and full-screen detection are unavailable on Mac.
 
 **Station & Bands** opens in a separate dialog on first launch. Reopen it from the dashboard to change settings. In **Station & Bands**, **Options** and **Watchlist**, closing the dialog with **X** or **Alt+F4** works like Save. Use **Cancel** or **Esc** to discard changes. Choose **Try sample** for a simulated dashboard. For live monitoring, enter a four- or six-character grid, select your bands and modes, and choose **Start monitoring**. Add your callsign to see who reports your signal. Select the WSJT-X `ALL.TXT` log to include your local decodes. A blank path enables automatic detection.
 
-DX Advisor checks GitHub for newer releases (including betas) at startup and once a day while open. **Update now** opens the release page in your browser so you can download the new build. **Skip this version** hides the notice for that release only.
+DX Advisor checks GitHub for newer releases (including betas and release candidates for preview users) at startup and once a day while open. **Update now** opens the release page in your browser so you can download the new build. **Skip this version** hides the notice for that release only.
 
 ## Reading the dashboard
+
+Select **HF outlook** under Kp for global day and night estimates from [W5MMW](https://solar.w5mmw.net/). Ratings load on demand when **Planetary Kp** is enabled. If W5MMW is unavailable, incomplete or stale, DX Advisor checks [HamQSL by N0NBH](https://www.hamqsl.com/solar.html) at most once per hour. The footer identifies the provider and UTC observation time. Ratings expire after six hours. The app returns to W5MMW when its full table is available again. They do not affect band scores. Sample mode uses simulated ratings. Choose **Pin to dashboard** in the outlook to keep the table in the banner and refresh it automatically. The pin is remembered. Below 1000 logical pixels wide, the outlook returns to a flyout until the window widens again.
 
 **Band activity** shows one row per selected band. The heading shows the notification receiver scope `[Own]`, `[Nearby]` or `[Any]`. Hover over it for the grid or radius. This reflects **Options → Filters → Who heard the station?**; even with **Any**, scores use regional and personal activity, not worldwide totals. **Rank by** changes the order and the banner immediately: choose **Overall** (default), a mode for its unique call count, **WSPR** (when selected) for beacon activity or **DX distance** for the farthest known path. Sorting does not change monitoring or alerts. The overall score is not a probability of making a contact.
 
@@ -41,6 +44,12 @@ Reach and spread are discounted for older observations and samples below five lo
 The main window remembers its size, position and maximized state between sessions. If the previous monitor is disconnected, the window moves onto an available display.
 
 Drag a dotted handle to swap cards. Drag a divider to resize. Use **Options → Appearance → Reset all cards** to restore the initial layout.
+
+## Diagnostic logging
+
+**Options → Logging** opens the log settings and provides an **Open log folder** button. Normal records app starts, clean exits, connection problems and failures. Debug adds source timings and counts. Trace adds requests and scan activity. Logs omit request URLs, raw reports and exception messages.
+
+The desktop app keeps one rolling file, `DXAdvisor.log`, in the profile’s `logs` directory. The default window is 60 minutes. Choose 1–10,080 minutes. Expired entries are removed each minute while running and on startup. Shortening retention takes effect when you save. A sudden process termination may leave no final entry.
 
 ## Watch a station
 
@@ -108,6 +117,7 @@ Live monitoring uses a single MQTT connection. Changes to the watchlist, receive
 | [PSK Reporter live](https://mqtt.pskreporter.info/) | Continuous | One filtered stream, 60-second keepalive, reconnect delays of 5 to 120 seconds |
 | [WSPR.live](https://wspr.live/) | 5 minutes | One time- and band-limited query for the grid |
 | [RBN via Carrier Wave](https://carrierwave.app/manual/developers/api/) | 1 minute for a sample, 3 minutes for your call | Service-wide pause on throttling |
+| HF outlook | W5MMW every 10 minutes, HamQSL at most hourly | Only when requested or pinned. HamQSL is a fallback. |
 | Planetary Kp | 10 minutes per endpoint | NOAA first; backups only when needed |
 | [Parks on the Air](https://pota.app/) | 1 minute for spots, 15 minutes for schedules | No station details sent |
 | [G7VRD DX Cluster](https://api.g7vrd.co.uk/spots/recent) | 2 minutes | Last 30 minutes of cluster reports; no station details sent |
@@ -130,7 +140,7 @@ dotnet run -c Release -- --self-test
 dotnet run -c Release
 ```
 
-[GitHub Actions](https://github.com/Ar0xA/DXAdvisor/actions/workflows/build.yml) publishes and runs the checks on Windows x64 and Linux x64. Each successful job uploads its package as a workflow artifact.
+[GitHub Actions](https://github.com/Ar0xA/DXAdvisor/actions/workflows/build.yml) publishes and runs the checks on Windows x64, Linux x64 and macOS Apple Silicon. Each successful job uploads its package as a workflow artifact.
 
 ## License
 

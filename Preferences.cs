@@ -107,6 +107,8 @@ static class DistanceUnits
 
 record Preferences
 {
+    public LogLevel Logging { get; init; }
+    public int LogMinutes { get; init; } = 60;
     public Sources Sources { get; init; } = new();
     public PopupRules Popups { get; init; } = new();
     public RareStation[] Rare { get; init; } = [];

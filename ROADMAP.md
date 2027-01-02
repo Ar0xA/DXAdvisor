@@ -2,7 +2,7 @@
 
 The goal for 1.0 is a full day of unattended monitoring. An operator should be able to tell what is being monitored, why a spot appeared and when a source stopped reporting. Keep the existing Windows and Linux x64 packages. Defer new data sources, scoring changes and additional alert categories until after 1.0 unless they resolve a demonstrated defect.
 
-0.5b is the current beta. Unchecked items below remain open for field testing. The estimates below assume access to Windows and Linux testers, with unattended runs overlapping development. Allow roughly two to four weeks, extending the schedule if a test exposes a release blocker.
+0.6.1b is the current beta. It adds an Apple Silicon preview. Include macOS in field testing for the release candidate. Unchecked items below remain open for field testing. The estimates below assume access to Windows and Linux testers, with unattended runs overlapping development. Allow roughly two to four weeks, extending the schedule if a test exposes a release blocker.
 
 | Milestone | Main outcome | Estimated work |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ The goal for 1.0 is a full day of unattended monitoring. An operator should be a
 1. Walk through a clean profile and an upgrade from 0.4b and 0.5b. Make demo mode, the active locator, selected bands and monitoring status easy to identify. Keep real callsigns and grids untouched. Verify cancel and restart.
 2. Ask a new operator to configure a silent watchlist, a rare-station pop-up and quiet hours without instructions. Record wrong turns. Keep one editor for both lists, explain independent alert destinations and identify sample entries. Verify settings persist.
 3. Review the dashboard, station editor and Options at minimum supported size and 100%, 125%, 150%, 175% and 200% scaling. Check tab order, keyboard use, clipping, scrollbars, contrast and whether status is understandable without colour.
-4. Implement stable and beta update channels before publishing an RC. Keep beta users eligible for the RC and final. Default stable installs to stable updates. Support numeric RC ordering, skip-one-version, drafts, offline checks and manual download links. Extend the build workflow beyond its current 0.* tag pattern.
+4. Verify the update channels against published releases. The 0.6.1b updater recognizes numeric RC tags, keeps stable installations on stable releases and lets preview users see candidates and finals. The workflow accepts 0.* and 1.* tags.
 5. Refresh screenshots and the quick-start guide after controls settle. Explain source coverage, alert timing, settings backup and how to diagnose missing reports.
 
 **Exit criteria.** A clean-profile tester can reach live monitoring, distinguish silence from a failed feed, test a pop-up and reopen saved settings. Automated update fixtures cover 0.4b → 0.5b → 0.6b → 1.0-rc.1 → 1.0 and exclude future betas for stable users.

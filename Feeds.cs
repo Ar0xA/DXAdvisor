@@ -26,6 +26,8 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
     DateTimeOffset pskNext;
     DateTimeOffset targetNext;
     DateTimeOffset wsprNext;
+    DateTimeOffset hamNext;
+    const string HamUrl = "https://www.hamqsl.com/solarxml.php";
     readonly ConcurrentDictionary<string,(DateTimeOffset? Modified,EntityTagHeaderValue? Tag)> validators = new();
 
     public async Task<List<Feed>> Read(Selection s, string? log, Preferences preferences, bool liveHealthy=false, string[]? targets=null,
@@ -143,7 +145,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
                 // Reserve the slot before sending. A second window or a quick restart
                 // must not generate a second initial grid lookup.
                 using var stamp = pskState == null ? null : OpenStamp(pskState);
-                if (stamp != null) pskNext = ReadStamp(stamp);
+                if (stamp != null) pskNext = ReadStamp(stamp,now);
                 if (pskNext <= now)
                 {
                     pskNext = now.AddMinutes(interval);
@@ -212,12 +214,13 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
     }
 
-    static DateTimeOffset ReadStamp(FileStream file)
+    static DateTimeOffset ReadStamp(FileStream file,DateTimeOffset now)
     {
         if (file.Length != sizeof(long)) return default;
         using var reader = new BinaryReader(file,System.Text.Encoding.UTF8,leaveOpen:true);
         long ticks = reader.ReadInt64();
-        return ticks >= 0 && ticks <= DateTimeOffset.MaxValue.Ticks ? new(ticks,TimeSpan.Zero) : default;
+        // Ignore damaged or implausible local deadlines before forecasting later slots.
+        return ticks > now.UtcTicks && ticks <= now.AddDays(7).UtcTicks ? new(ticks,TimeSpan.Zero) : default;
     }
 
     static void SaveStamp(FileStream? file,DateTimeOffset until)
@@ -262,17 +265,24 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         1 => 30, 2 => 60, 3 => 120, _ => 300
     });
 
-    async Task<Feed> Fetch(CancellationToken token,string name,string url,int minutes,Func<string,Feed> parse)
+    async Task<Feed> Fetch(CancellationToken token,string name,string url,int minutes,Func<string,Feed> parse,bool? publicDns=null)
     {
         // Serialize endpoints on the same host so they share probes and Retry-After deadlines.
         var host = new Uri(url).Host;
         var hostGate = hostGates.GetOrAdd(host,_ => new SemaphoreSlim(1,1));
         await hostGate.WaitAsync(token);
-        try { return await FetchOnHost(token,name,url,host,minutes,parse); }
+        try
+        {
+            var started = time.GetTimestamp();
+            var result = await FetchOnHost(token,name,url,host,minutes,parse,publicDns ?? usePublicDns);
+            AppLog.Current?.Write($"{name}: {result.Status}, {result.Spots.Count} reports, {time.GetElapsedTime(started).TotalMilliseconds:0} ms",
+                result.Status=="OK" ? LogLevel.Debug : LogLevel.Normal);
+            return result;
+        }
         finally { hostGate.Release(); }
     }
 
-    async Task<Feed> FetchOnHost(CancellationToken token,string name,string url,string host,int minutes,Func<string,Feed> parse)
+    async Task<Feed> FetchOnHost(CancellationToken token,string name,string url,string host,int minutes,Func<string,Feed> parse,bool usePublicDns)
     {
         var now = time.GetUtcNow();
         if (cache.TryGetValue(url,out var hit) && hit.NextCheck > now) return hit;
@@ -280,6 +290,25 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             return (hit ?? new Feed(name,default,[])) with { Status="Rate limited", NextCheck=resume,
                 RetryKind=null,Detail="Requests paused for this service." };
 
+        // HamQSL requests at most one lookup per hour, including failed attempts.
+        // Reserve under the host gate before sending so a restart cannot repeat it.
+        if (url==HamUrl)
+        {
+            try
+            {
+                using var stamp = pskState==null ? null : OpenStamp(Path.ChangeExtension(pskState,"hamqsl-next"));
+                if (stamp!=null && hamNext<=now) hamNext=ReadStamp(stamp,now);
+                if (hamNext>now) return (hit ?? new Feed(name,default,[],"Queued")) with { NextCheck=hamNext };
+                hamNext=now.AddHours(1);
+                SaveStamp(stamp,hamNext);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Current?.Error("HamQSL timer unavailable",e);
+                return (hit ?? new Feed(name,default,[],"Paused")) with { NextCheck=now.AddHours(1) };
+            }
+        }
+        AppLog.Current?.Write($"Requesting {name}",LogLevel.Trace);
         lastUsed[url] = now;
         Feed Offline(Recovery outage)
         {
@@ -573,7 +602,7 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
             attempts.Add(estimate);
         }
         if (!attempts.Any(f => f.Status == "OK" && f.CurrentKp(time.GetUtcNow()) != null))
-            attempts.Add(await Fetch(token,"W5MMW","https://solar.w5mmw.net/solar.json",10,ParseSolar));
+            attempts.Add(await ReadSolar(token,usePublicDns));
 
         var now = time.GetUtcNow();
         var selected = attempts.Where(f => f.CurrentKp(now) != null)
@@ -608,14 +637,71 @@ sealed class Feeds(HttpMessageHandler? handler = null, TimeProvider? clock = nul
         return latest ?? throw new FormatException();
     }
 
-    static Feed ParseSolar(string body)
+    Task<Feed> ReadSolar(CancellationToken token,bool publicDns) =>
+        Fetch(token,"W5MMW","https://solar.w5mmw.net/solar.json",10,ParseSolar,publicDns);
+
+    // Keep HF providers separate from the Kp chain. Never mix two models in one table.
+    public async Task<Feed> ReadOutlook(CancellationToken token,bool publicDns)
+    {
+        var primary = await ReadSolar(token,publicDns);
+        if (primary.Status=="OK" && primary.HasOutlook(time.GetUtcNow()) && primary.FullOutlook)
+            return primary;
+
+        var backup = await Fetch(token,"HamQSL",HamUrl,60,ParseHam,publicDns);
+        var now = time.GetUtcNow();
+        var best = new[]{primary,backup}.Where(f=>f.HasOutlook(now))
+            .OrderByDescending(f=>f.FullOutlook).ThenByDescending(f=>f.Status=="OK")
+            .ThenByDescending(f=>f.Observed).FirstOrDefault() ?? primary;
+        // A slow backup cooldown must not postpone the primary recovery check.
+        return best with { NextCheck=primary.NextCheck < backup.NextCheck ? primary.NextCheck : backup.NextCheck };
+    }
+
+    static readonly string[] HfBands = ["80m-40m","30m-20m","17m-15m","12m-10m"];
+    static string Condition(string? value) => value is "Good" or "Fair" or "Poor" ? value : "—";
+
+    internal static Feed ParseHam(string body)
+    {
+        var data = XDocument.Parse(body).Root?.Element("solardata") ?? throw new FormatException();
+        if (!DateTimeOffset.TryParseExact(data.Element("updated")?.Value.Trim(),"d MMM yyyy HHmm 'GMT'",
+            CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var stamp))
+            throw new FormatException();
+        var rows = data.Element("calculatedconditions")?.Elements("band")
+            .ToLookup(x=>((string?)x.Attribute("name"),(string?)x.Attribute("time"))) ?? throw new FormatException();
+        string Rating(string name,string period) => Condition(rows[(name,period)].FirstOrDefault()?.Value.Trim());
+        var ratings = HfBands.Select(name=>new HfRating(name.Replace('-','–'),Rating(name,"day"),Rating(name,"night")))
+            .Where(r=>r.Day!="—" || r.Night!="—").ToArray();
+        if (ratings.Length==0) throw new FormatException();
+        return new Feed("",default,[]) { Observed=stamp,Hf=ratings };
+    }
+
+    internal static Feed ParseSolar(string body)
     {
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
-        var index = root.GetProperty("current").GetProperty("kindex");
-        if (!KpReading(Text(root,"observed_utc"),Text(index,"value"),out var observed,out var kp))
-            throw new FormatException();
-        return new Feed("",default,[],Kp:kp) { Observed=observed };
+        if (!DateTimeOffset.TryParse(Text(root,"observed_utc"),CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal|DateTimeStyles.AdjustToUniversal,out var observed)) throw new FormatException();
+        double? kp = null;
+        if (root.TryGetProperty("current",out var current) && current.ValueKind==JsonValueKind.Object &&
+            current.TryGetProperty("kindex",out var index) &&
+            double.TryParse(Text(index,"value"),NumberStyles.Float,CultureInfo.InvariantCulture,out var number) &&
+            number is >=0 and <=9) kp=number;
+        // Either portion of the snapshot can be usable on its own.
+        var ratings = new List<HfRating>();
+        if (root.TryGetProperty("bands",out var bands) && bands.ValueKind==JsonValueKind.Array)
+        {
+            static string Rating(JsonElement row,string period) =>
+                row.TryGetProperty(period,out var value) ? Condition(Text(value,"conditions")) : "—";
+            foreach (var name in HfBands)
+            {
+                var row = bands.EnumerateArray().FirstOrDefault(b => Text(b,"name")==name);
+                if (row.ValueKind != JsonValueKind.Object) continue;
+                var day = Rating(row,"day");
+                var night = Rating(row,"night");
+                if (day!="—" || night!="—") ratings.Add(new(name.Replace('-','–'),day,night));
+            }
+        }
+        if (kp==null && ratings.Count==0) throw new FormatException();
+        return new Feed("",default,[],Kp:kp) { Observed=observed,Hf=ratings.ToArray() };
     }
 }
 

@@ -73,7 +73,7 @@ sealed class DnsFallback(HttpMessageHandler resolver, TimeProvider clock)
     public async Task<IPAddress?> Resolve(string host,CancellationToken token)
     {
         if (host is not ("db1.wspr.live" or "retrieve.pskreporter.info" or "mqtt.pskreporter.info" or
-            "services.swpc.noaa.gov" or "solar.w5mmw.net" or "api.pota.app" or "api.g7vrd.co.uk" or
+            "services.swpc.noaa.gov" or "solar.w5mmw.net" or "www.hamqsl.com" or "api.pota.app" or "api.g7vrd.co.uk" or
             "hamdxmap.com" or "activities.carrierwave.app" or "api.github.com")) return null;
         var gate = locks.GetOrAdd(host,_ => new SemaphoreSlim(1,1));
         await gate.WaitAsync(token);

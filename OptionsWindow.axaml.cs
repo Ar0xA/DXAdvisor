@@ -22,6 +22,20 @@ public partial class OptionsWindow : Window
     internal OptionsWindow(Settings settings, List<Feed> reports, bool bands) : this()
     {
         var prefs = settings.Options;
+        Verbosity.SelectedIndex = (int)prefs.Logging;
+        Retention.Text = prefs.LogMinutes.ToString();
+        OpenLogs.Click += (_,_) =>
+        {
+            if (AppLog.Current is not {} log) return;
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(log.Folder) { UseShellExecute=true });
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+            {
+                Problem.Text = "Log folder: "+log.Folder;
+            }
+        };
         var sources = prefs.Sources;
         Live.IsChecked = sources.Live;
         Psk.IsChecked = sources.Psk;
@@ -84,7 +98,15 @@ public partial class OptionsWindow : Window
             CustomPlacement.IsVisible = NotificationStyle.SelectedIndex == 0;
             SystemHelp.IsVisible = !CustomPlacement.IsVisible;
         };
-        NotificationStyle.SelectedIndex = rules.UseSystemNotifications ? 1 : 0;
+        bool mac = OperatingSystem.IsMacOS();
+        NotificationStyle.SelectedIndex = !mac && rules.UseSystemNotifications ? 1 : 0;
+        if (mac)
+        {
+            NotificationStyle.IsEnabled = false;
+            PauseInFullscreen.IsVisible = false;
+            SystemHelp.Text = "On macOS, alerts appear inside DX Advisor while its window is visible.";
+            SystemHelp.IsVisible = true;
+        }
         TestPopup.Click += async (_,_) =>
         {
             if (preview.IsVisible)
@@ -107,7 +129,7 @@ public partial class OptionsWindow : Window
         Repeat.Text = rules.RepeatMinutes.ToString();
         PopupLocation.SelectedIndex = (int)rules.Position;
         Duration.Text = rules.DurationSeconds.ToString();
-        PauseInFullscreen.IsChecked = rules.PauseInFullscreen;
+        PauseInFullscreen.IsChecked = !mac && rules.PauseInFullscreen;
         Quiet.IsChecked = rules.QuietFrom.HasValue;
         From.Text = (rules.QuietFrom ?? TimeSpan.FromHours(22)).ToString(@"hh\:mm");
         Until.Text = (rules.QuietUntil ?? TimeSpan.FromHours(7)).ToString(@"hh\:mm");
@@ -304,6 +326,11 @@ public partial class OptionsWindow : Window
     void Save()
     {
         if (!ReadDistances() || !ReadDuration(out var seconds)) return;
+        if (!int.TryParse(Retention.Text,out var minutes) || minutes is < 1 or > AppLog.MaxMinutes)
+        {
+            Invalid("Keep logs for 1 to 10,080 minutes.",LoggingTab);
+            return;
+        }
         TimeSpan? start = null, end = null;
         if (Quiet.IsChecked == true)
         {
@@ -339,7 +366,7 @@ public partial class OptionsWindow : Window
         foreach (var (area,box) in continentBoxes)
             if (box.IsChecked == true) hidden |= area;
         var prefs = new Preferences { HiddenContinents=hidden, Sources=sources, Popups=rules, Rare=watchEntries.Rare, Distances=limits, Unit=unit,
-            SpotAlerts=spotAlerts,
+            Logging=(LogLevel)Verbosity.SelectedIndex, LogMinutes=minutes, SpotAlerts=spotAlerts,
             KeepRareOnTop=watchEntries.KeepRareOnTop, AlwaysShowPotaSpots=AlwaysShowPotaSpots.IsChecked == true,
             AlwaysShowExpeditionSpots=AlwaysShowExpeditionSpots.IsChecked == true };
         Close(((Preferences Options,string[] Watch,bool Enabled,bool Reset)?)(prefs,watchEntries.Watch,Master.IsChecked == true,reset));
